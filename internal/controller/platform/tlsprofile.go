@@ -61,10 +61,10 @@ func GetTLSProfileIfOpenShift(ctx context.Context, k8sClient client.Client,
 
 func GetTLSConfigFromProfile(tlsSecurityProfileSpec ocpconfigv1.TLSProfileSpec, logger logr.Logger) func(*tls.Config) {
 	// Create the TLS configuration function for the server endpoints.
-	tlsConfig, unsupportedCiphers := ocptls.NewTLSConfigFromProfile(tlsSecurityProfileSpec)
-	if len(unsupportedCiphers) > 0 {
-		logger.Info("TLS configuration contains unsupported ciphers that will be ignored",
-			"unsupportedCiphers", unsupportedCiphers)
+	tlsConfig, unsupportedSettings := ocptls.NewTLSConfigFromProfile(tlsSecurityProfileSpec)
+	if len(unsupportedSettings) > 0 {
+		logger.Info("TLS configuration contains unsupported settings that will be ignored",
+			"unsupportedSettings", unsupportedSettings)
 	}
 
 	return tlsConfig
@@ -84,7 +84,9 @@ func InitTLSSecurityProfileWatcherWithManager(mgr manager.Manager,
 				"oldMinTLSVersion", oldProfile.MinTLSVersion,
 				"newMinTLSVersion", newProfile.MinTLSVersion,
 				"oldCiphers", oldProfile.Ciphers,
-				"newCiphers", newProfile.Ciphers)
+				"newCiphers", newProfile.Ciphers,
+				"oldGroups", oldProfile.Groups,
+				"newGroups", newProfile.Groups)
 			// Cancel the context to trigger a graceful shutdown of the manager.
 			// The operator will be restarted by the deployment controller.
 			cancelFunc()

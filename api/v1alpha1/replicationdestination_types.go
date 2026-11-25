@@ -339,5 +339,4 @@ type ReplicationDestinationList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(&ReplicationDestination{}, &ReplicationDestinationList{})
 }

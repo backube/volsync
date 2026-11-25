@@ -404,5 +404,4 @@ type ReplicationSourceList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(&ReplicationSource{}, &ReplicationSourceList{})
 }
