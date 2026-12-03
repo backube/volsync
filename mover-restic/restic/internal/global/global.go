@@ -25,7 +25,6 @@ import (
 	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/textfile"
 	"github.com/restic/restic/internal/ui"
-	"github.com/restic/restic/internal/ui/progress"
 	"github.com/spf13/pflag"
 
 	"github.com/restic/restic/internal/errors"
@@ -35,7 +34,7 @@ import (
 // to a missing backend storage location or config file
 var ErrNoRepository = errors.New("repository does not exist")
 
-const Version = "0.19.1"
+const Version = "0.20.0"
 
 // TimeFormat is the format used for all timestamps printed by restic.
 const TimeFormat = "2006-01-02 15:04:05"
@@ -100,7 +99,7 @@ func (opts *Options) AddFlags(f *pflag.FlagSet) {
 	f.BoolVar(&opts.NoLock, "no-lock", false, "do not lock the repository, this allows some operations on read-only repositories")
 	f.DurationVar(&opts.RetryLock, "retry-lock", 0, "retry to lock the repository if it is already locked, takes a value like 5m or 2h (default: no retries)")
 	f.BoolVarP(&opts.JSON, "json", "", false, "set output mode to JSON for commands that support it")
-	f.StringVar(&opts.CacheDir, "cache-dir", "", "set the cache `directory`. (default: use system default cache directory)")
+	f.StringVar(&opts.CacheDir, "cache-dir", "", "set the cache `directory`. (default: use system default cache directory or $RESTIC_CACHE_DIR)")
 	f.BoolVar(&opts.NoCache, "no-cache", false, "do not use a local cache")
 	f.StringSliceVar(&opts.RootCertFilenames, "cacert", nil, "`file` to load root certificates from (default: use system certificates or $RESTIC_CACERT)")
 	f.StringVar(&opts.TLSClientCertKeyFilename, "tls-client-cert", "", "path to a `file` containing PEM encoded TLS client certificate and private key (default: $RESTIC_TLS_CLIENT_CERT)")
@@ -115,7 +114,7 @@ func (opts *Options) AddFlags(f *pflag.FlagSet) {
 	const packSizeFlag = "pack-size"
 	f.UintVar(&opts.PackSize, packSizeFlag, 0, "set target pack `size` in MiB, created pack files may be larger (default: $RESTIC_PACK_SIZE)")
 	f.StringSliceVarP(&opts.Options, "option", "o", []string{}, "set extended option (`key=value`, can be specified multiple times)")
-	f.StringVar(&opts.HTTPUserAgent, "http-user-agent", "", "set a http user agent for outgoing http requests")
+	f.StringVar(&opts.HTTPUserAgent, "http-user-agent", "", "set a http user agent for outgoing http requests (default: $RESTIC_HTTP_USER_AGENT)")
 	f.DurationVar(&opts.StuckRequestTimeout, "stuck-request-timeout", 5*time.Minute, "`duration` after which to retry stuck requests")
 
 	opts.Repo = os.Getenv("RESTIC_REPOSITORY")
@@ -290,6 +289,9 @@ func readRepo(gopts Options) (string, error) {
 		}
 
 		repo = strings.TrimSpace(string(s))
+		if repo == "" {
+			return "", errors.Fatalf("repository file %s is empty", gopts.RepositoryFile)
+		}
 	}
 
 	return repo, nil
@@ -298,7 +300,7 @@ func readRepo(gopts Options) (string, error) {
 const maxKeys = 20
 
 // OpenRepository reads the password and opens the repository.
-func OpenRepository(ctx context.Context, gopts Options, printer progress.Printer) (*repository.Repository, error) {
+func OpenRepository(ctx context.Context, gopts Options, printer restic.Printer) (*repository.Repository, error) {
 	repo, err := readRepo(gopts)
 	if err != nil {
 		return nil, err
@@ -339,7 +341,7 @@ func OpenRepository(ctx context.Context, gopts Options, printer progress.Printer
 
 // hasRepositoryConfig checks if the repository config file exists and is not empty.
 func hasRepositoryConfig(ctx context.Context, be backend.Backend, repo string, gopts Options) error {
-	fi, err := be.Stat(ctx, backend.Handle{Type: restic.ConfigFile})
+	fi, err := be.Stat(ctx, backend.Handle{Type: backend.ConfigFile})
 	if be.IsNotExist(err) {
 		//nolint:staticcheck // capitalized error string is intentional
 		return fmt.Errorf("Fatal: %w: unable to open config file: %v\nIs there a repository at the following location?\n%v", ErrNoRepository, err, location.StripPassword(gopts.Backends, repo))
@@ -369,7 +371,7 @@ func createRepositoryInstance(be backend.Backend, gopts Options) (*repository.Re
 }
 
 // decryptRepository handles password reading and decrypts the repository.
-func decryptRepository(ctx context.Context, s *repository.Repository, gopts *Options, printer progress.Printer) error {
+func decryptRepository(ctx context.Context, s *repository.Repository, gopts *Options, printer restic.Printer) error {
 	passwordTriesLeft := 1
 	if gopts.Term.InputIsTerminal() && gopts.Password == "" && !gopts.InsecureNoPassword {
 		passwordTriesLeft = 3
@@ -406,7 +408,7 @@ func decryptRepository(ctx context.Context, s *repository.Repository, gopts *Opt
 }
 
 // printRepositoryInfo displays the repository ID, version and compression level.
-func printRepositoryInfo(s *repository.Repository, gopts Options, printer progress.Printer) {
+func printRepositoryInfo(s *repository.Repository, gopts Options, printer restic.Printer) {
 	id := s.Config().ID
 	if len(id) > 8 {
 		id = id[:8]
@@ -419,7 +421,7 @@ func printRepositoryInfo(s *repository.Repository, gopts Options, printer progre
 }
 
 // setupCache creates a new cache and removes old cache directories if instructed to do so.
-func setupCache(s *repository.Repository, gopts Options, printer progress.Printer) error {
+func setupCache(s *repository.Repository, gopts Options, printer restic.Printer) error {
 	c, err := cache.New(s.Config().ID, gopts.CacheDir)
 	if err != nil {
 		printer.E("unable to open cache: %v", err)
@@ -461,7 +463,7 @@ func setupCache(s *repository.Repository, gopts Options, printer progress.Printe
 }
 
 // CreateRepository a repository with the given version and chunker polynomial.
-func CreateRepository(ctx context.Context, gopts Options, version uint, chunkerPolynomial *chunker.Pol, printer progress.Printer) (*repository.Repository, error) {
+func CreateRepository(ctx context.Context, gopts Options, version uint, chunkerPolynomial *chunker.Pol, printer restic.Printer) (*repository.Repository, error) {
 	if version < restic.MinRepoVersion || version > restic.MaxRepoVersion {
 		return nil, errors.Fatalf("only repository versions between %v and %v are allowed", restic.MinRepoVersion, restic.MaxRepoVersion)
 	}
@@ -496,7 +498,7 @@ func CreateRepository(ctx context.Context, gopts Options, version uint, chunkerP
 	return s, nil
 }
 
-func innerOpenBackend(ctx context.Context, s string, gopts Options, opts options.Options, create bool, printer progress.Printer) (backend.Backend, error) {
+func innerOpenBackend(ctx context.Context, s string, gopts Options, opts options.Options, create bool, printer restic.Printer) (backend.Backend, error) {
 	debug.Log("parsing location %v", location.StripPassword(gopts.Backends, s))
 
 	scheme, cfg, err := parseConfig(gopts.Backends, s, opts)
@@ -523,7 +525,7 @@ func innerOpenBackend(ctx context.Context, s string, gopts Options, opts options
 }
 
 // parseConfig parses the repository location and extended options and returns the scheme and configuration.
-func parseConfig(backends *location.Registry, s string, opts options.Options) (string, interface{}, error) {
+func parseConfig(backends *location.Registry, s string, opts options.Options) (string, any, error) {
 	loc, err := location.Parse(backends, s)
 	if err != nil {
 		return "", nil, errors.Fatalf("parsing repository location failed: %v", err)
@@ -559,7 +561,7 @@ func setupTransport(gopts Options) (http.RoundTripper, limiter.Limiter, error) {
 }
 
 // createOrOpenBackend creates or opens a backend using the appropriate factory method.
-func createOrOpenBackend(ctx context.Context, scheme string, cfg interface{}, rt http.RoundTripper, lim limiter.Limiter, gopts Options, s string, create bool, printer progress.Printer) (backend.Backend, error) {
+func createOrOpenBackend(ctx context.Context, scheme string, cfg any, rt http.RoundTripper, lim limiter.Limiter, gopts Options, s string, create bool, printer restic.Printer) (backend.Backend, error) {
 	factory := gopts.Backends.Lookup(scheme)
 	if factory == nil {
 		return nil, errors.Fatalf("invalid backend: %q", scheme)
@@ -589,7 +591,7 @@ func createOrOpenBackend(ctx context.Context, scheme string, cfg interface{}, rt
 }
 
 // wrapBackend applies debug logging, test hooks, and retry wrapper to the backend.
-func wrapBackend(be backend.Backend, gopts Options, printer progress.Printer) (backend.Backend, error) {
+func wrapBackend(be backend.Backend, gopts Options, printer restic.Printer) (backend.Backend, error) {
 	// wrap with debug logging and connection limiting
 	be = logger.New(sema.NewBackend(be))
 

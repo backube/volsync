@@ -15,6 +15,7 @@ and this project adheres to
 
 ### Changed
 
+- Restic updated to v0.20.0
 - The Syncthing mover no longer imports the syncthing Go library and
   communicates with the Syncthing daemon solely via its REST API. This
   removes ~25 transitive dependencies from the module graph and ensures
