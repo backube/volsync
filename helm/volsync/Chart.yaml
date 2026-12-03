@@ -24,7 +24,14 @@ annotations: # https://artifacthub.io/docs/topics/annotations/helm/
   # Changelog for current chart & app version
   # Kinds: added, changed, deprecated, removed, fixed, and security
   artifacthub.io/changes: |
-
+    - kind: changed
+      description: Restic updated to v0.20.0
+    - kind: changed
+      description: The Syncthing mover no longer imports the syncthing Go library and
+                   communicates with the Syncthing daemon solely via its REST API. This
+                   removes ~25 transitive dependencies from the module graph and ensures
+                   the mover's configuration updates no longer reset unmanaged Syncthing
+                   settings to their defaults
   artifacthub.io/crds: |
     - kind: ReplicationDestination
       version: v1alpha1

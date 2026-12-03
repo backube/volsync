@@ -88,7 +88,7 @@ func TestNodeMarshal(t *testing.T) {
 }
 
 func nodeForFile(t *testing.T, name string) *data.Node {
-	f, err := (&fs.Local{}).OpenFile(name, fs.O_NOFOLLOW, true)
+	f, err := fs.NewLocal().OpenFile(name, fs.O_NOFOLLOW, true)
 	rtest.OK(t, err)
 	node, err := f.ToNode(false, t.Logf)
 	rtest.OK(t, err)
@@ -291,6 +291,42 @@ func TestTreeIteratorUnknownKeys(t *testing.T) {
 			}
 
 			rtest.Equals(t, tt.wantNodes, gotNodes, "nodes mismatch")
+		})
+	}
+}
+
+func TestTreeIteratorNullNodes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		input   string
+		wantErr bool
+	}{
+		{"null", `{"nodes":null}`, false},
+		{"unknown key before", `{"extra":{"nested":[1,2]},"nodes":null}`, false},
+		{"unknown key after", `{"nodes":null,"extra":{"nested":[1,2]}}`, false},
+		{"unknown keys around", `{"before":true,"nodes":null,"after":[1,2]}`, false},
+		{"boolean", `{"nodes":false}`, true},
+		{"number", `{"nodes":0}`, true},
+		{"string", `{"nodes":""}`, true},
+		{"object", `{"nodes":{}}`, true},
+		{"invalid trailing value", `{"nodes":null,"extra":]}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			it, err := data.NewTreeNodeIterator(strings.NewReader(tc.input))
+			items := 0
+			if err == nil {
+				for item := range it {
+					items++
+					err = item.Error
+					rtest.Assert(t, item.Node == nil, "unexpected node: %v", item.Node)
+				}
+			}
+			if tc.wantErr {
+				rtest.Assert(t, err != nil, "expected invalid tree to fail")
+			} else {
+				rtest.OK(t, err)
+				rtest.Equals(t, 0, items)
+			}
 		})
 	}
 }
