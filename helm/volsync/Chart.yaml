@@ -24,7 +24,31 @@ annotations: # https://artifacthub.io/docs/topics/annotations/helm/
   # Changelog for current chart & app version
   # Kinds: added, changed, deprecated, removed, fixed, and security
   artifacthub.io/changes: |
-
+    - kind: added
+      description: Restic `RESTIC_FEATURES` in the repository secret is passed to
+                   the mover, to set restic feature flags
+    - kind: changed
+      description: Rclone updated to v1.76.0
+    - kind: changed
+      description: Restic updated to v0.20.0
+    - kind: changed
+      description: The Syncthing mover no longer imports the syncthing Go library and
+                   communicates with the Syncthing daemon solely via its REST API. This
+                   removes ~25 transitive dependencies from the module graph and ensures
+                   the mover's configuration updates no longer reset unmanaged Syncthing
+                   settings to their defaults
+    - kind: fixed
+      description: VolumePopulator requeues while waiting on external state so a
+                   missed watch event cannot leave the target PVC pending
+                   indefinitely
+    - kind: fixed
+      description: Helm chart ServiceMonitor sends the Prometheus service
+                   account token, so metrics scraping no longer fails with
+                   401 Unauthorized
+    - kind: fixed
+      description: Mover Jobs are no longer replaced or treated as complete while
+                   their Pods are still active or terminating, preventing
+                   overlapping mover runs and locked restic repositories
   artifacthub.io/crds: |
     - kind: ReplicationDestination
       version: v1alpha1
