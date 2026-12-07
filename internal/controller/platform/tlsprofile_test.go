@@ -30,6 +30,15 @@ import (
 const testCipher = "ECDHE-RSA-AES128-GCM-SHA256"
 
 var _ = Describe("Test tlsprofile helper funcs", func() {
+	Describe("StunnelGroupsFromTLSProfile", func() {
+		It("passes group names through unchanged", func() {
+			groups := []ocpconfigv1.TLSGroup{"TestGroup", "FutureTestGroup"}
+
+			Expect(StunnelGroupsFromTLSProfile(groups)).
+				To(Equal([]string{"TestGroup", "FutureTestGroup"}))
+		})
+	})
+
 	Describe("TLS profile config", func() {
 		It("should restrict curve preferences to the groups in the TLS profile", func() {
 			profile := ocpconfigv1.TLSProfileSpec{

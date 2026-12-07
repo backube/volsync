@@ -79,6 +79,45 @@ if [[ -n ${SSL_VERSION_MIN} ]]; then
     SSLVERSIONMIN="sslVersionMin = ${SSL_VERSION_MIN}"
 fi
 
+# Resolve profile group names against the OpenSSL build in this mover image.
+# Do not use OpenSSL's optional-group prefix: it is not supported by all
+# OpenSSL versions and can leave the server with no usable groups.
+STUNNEL_CURVES=""
+if [[ -n ${SSL_GROUPS:-} ]]; then
+    if ! supported_groups="$(openssl list -all-tls-groups -tls1_3 2>/dev/null)"; then
+        echo "ERROR: Could not list TLS 1.3 groups supported by this mover image; cannot apply SSL_GROUPS." >&2
+        exit 1
+    fi
+
+    IFS=':' read -r -a requested_groups <<< "$SSL_GROUPS"
+    IFS=':' read -r -a image_groups <<< "$supported_groups"
+    matched_groups=()
+    for group in "${requested_groups[@]}"; do
+        [[ -n "$group" ]] || continue
+
+        matched=0
+        for image_group in "${image_groups[@]}"; do
+            if [[ "${group,,}" == "${image_group,,}" ]]; then
+                matched=1
+                break
+            fi
+        done
+
+        if [[ "$matched" -eq 1 ]]; then
+            matched_groups+=("$group")
+        else
+            echo "WARNING: TLS group '${group}' from the OpenShift profile is not supported by this mover image and will be skipped." >&2
+        fi
+    done
+
+    if [[ ${#matched_groups[@]} -eq 0 ]]; then
+        echo "ERROR: None of the TLS groups in SSL_GROUPS are supported by this mover image; refusing to start with unrestricted defaults." >&2
+        exit 1
+    fi
+
+    STUNNEL_CURVES="curves = $(IFS=:; echo "${matched_groups[*]}")"
+fi
+
 # Notes:
 # Below we are setting ciphers = kPSK in stunnel.conf as we're already going
 # to default to TLSv1.3 as the minimum.  The ciphers setting only applies to
@@ -146,6 +185,7 @@ syslog = no
 ciphers = kPSK
 PSKsecrets = $PSK_FILE
 $SSLVERSIONMIN
+$STUNNEL_CURVES
 ; Port to listen for incoming connections from remote
 accept = $STUNNEL_LISTEN_PORT
 ; We are the server
@@ -193,6 +233,7 @@ syslog = no
 ciphers = kPSK
 PSKsecrets = $PSK_FILE
 $SSLVERSIONMIN
+$STUNNEL_CURVES
 ; Port to listen for incoming connections from remote
 accept = $STUNNEL_LISTEN_PORT
 ; We are the server

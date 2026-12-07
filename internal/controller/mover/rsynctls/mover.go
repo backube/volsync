@@ -25,6 +25,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -521,6 +522,13 @@ func (m *Mover) ensureJob(ctx context.Context, dataPVC *corev1.PersistentVolumeC
 				Name:  "SSL_VERSION_MIN",
 				Value: minTLSVersion,
 			})
+			if !m.isSource && len(tlsProfileSpec.Groups) > 0 {
+				groups := platform.StunnelGroupsFromTLSProfile(tlsProfileSpec.Groups)
+				podSpec.Containers[0].Env = append(podSpec.Containers[0].Env, corev1.EnvVar{
+					Name:  "SSL_GROUPS",
+					Value: strings.Join(groups, ":"),
+				})
+			}
 		}
 
 		// Run mover in debug mode if required
