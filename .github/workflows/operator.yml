@@ -140,6 +140,18 @@ jobs:
             exit 1
           fi
 
+      - name: rsync-TLS e2e TLS profile inputs check
+        run: |
+          git ls-files --error-unmatch test-e2e/vars/rsync_tls_profiles.yml >/dev/null
+          make generate-e2e-tls-profiles
+          diff=$(git diff --color --ignore-space-change -- test-e2e/vars/rsync_tls_profiles.yml)
+          if [ -n "$diff" ]; then
+            echo "$diff"
+            echo "***** test-e2e TLS profile inputs are out-of-date *****"
+            echo "***** run 'make generate-e2e-tls-profiles' *****"
+            exit 1
+          fi
+
       - name: CSV bundle files check
         run: |
           make bundle

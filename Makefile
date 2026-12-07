@@ -147,7 +147,11 @@ help: ## Display this help.
 ##@ Development
 
 .PHONY: auto-generated-files
-auto-generated-files: bundle custom-scorecard-tests-generate-config generate manifests ## Update all the automatically generated files
+auto-generated-files: bundle custom-scorecard-tests-generate-config generate-e2e-tls-profiles generate manifests ## Update all the automatically generated files
+
+.PHONY: generate-e2e-tls-profiles
+generate-e2e-tls-profiles: ## Generate rsync-TLS e2e profiles from the pinned OpenShift API
+	go run ./hack/generate-e2e-tls-profiles > test-e2e/vars/rsync_tls_profiles.yml
 
 .PHONY: manifests
 manifests: controller-gen yq ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
