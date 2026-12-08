@@ -26,6 +26,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
@@ -362,60 +363,25 @@ var _ = Describe("A cluster w/ StorageContextConstraints", func() {
 			// test goroutine, so it must be accessed atomically.
 			var cancelFuncCalled atomic.Bool
 
-			var testManagerCancel context.CancelFunc
-			var testManagerDone chan struct{}
-
 			BeforeEach(func() {
 				cancelFuncCalled.Store(false)
-
-				testManager, err := ctrl.NewManager(cfg, ctrl.Options{
-					Scheme:  scheme.Scheme,
-					Metrics: metricsserver.Options{BindAddress: "0"},
-					// Set global controller options - allow dup controller names as these don't get unregistered
-					// when tearing down the manager - so our TLSSecurityProfileWatcher will fail the dup name
-					// validation (we don't have the option of setting the name ourself) when this runs multiple
-					// times for separate tests
-					Controller: config.Controller{
-						SkipNameValidation: ptr.To(true),
-					},
-				})
-				Expect(err).ToNot(HaveOccurred())
-
-				initialTLSProfileSpec, err := GetTLSProfileIfOpenShift(ctx, k8sClient, logger)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(initialTLSProfileSpec).NotTo(BeNil())
-
-				// Init tls security profile watcher and have it call "testCancelFunc()"
-				// if the TLS profile has changed
-				err = InitTLSSecurityProfileWatcherWithManager(testManager,
-					*initialTLSProfileSpec, logger, func() {
-						logger.Info("Test CancelFunc called")
-						cancelFuncCalled.Store(true)
-					})
-				Expect(err).NotTo(HaveOccurred())
-
-				var testManagerCtx context.Context
-				testManagerCtx, testManagerCancel = context.WithCancel(ctx)
-				testManagerDone = make(chan struct{})
-				// Start the manager; wait for Start to return in AfterEach so the next test
-				// does not register another controller (with same name) while this mgr is running
-				go func() {
-					defer GinkgoRecover()
-					defer close(testManagerDone)
-					err := testManager.Start(testManagerCtx)
-					Expect(err).NotTo(HaveOccurred())
-					logger.Info("test manager stopped")
-				}()
-			})
-			AfterEach(func() {
-				testManagerCancel()
-				Eventually(testManagerDone, maxWait, interval).Should(BeClosed())
 			})
 
 			It("Should not call cancel function if no TLS profile change", func() {
-				// Properties were cached in BeforeEach before the manager started.
-				// Clearing them here would re-register the OpenShift types in the
-				// shared scheme, racing with the running manager's use of that scheme.
+				// Properties were cached in BeforeEach before the manager starts.
+				// Clearing them here would re-register OpenShift types in the shared
+				// scheme while a manager is running.
+				profile, err := GetTLSProfileIfOpenShift(ctx, k8sClient, logger)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(profile).NotTo(BeNil())
+				managerCancel, managerDone := startTLSProfileWatcher(profile, func() {
+					cancelFuncCalled.Store(true)
+				}, logger)
+				defer func() {
+					managerCancel()
+					Eventually(managerDone, maxWait, interval).Should(BeClosed())
+				}()
+
 				tlsProfileSpec, err := GetTLSProfileIfOpenShift(ctx, k8sClient, logger)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(tlsProfileSpec).NotTo(BeNil())
@@ -423,9 +389,68 @@ var _ = Describe("A cluster w/ StorageContextConstraints", func() {
 			})
 
 			It("Should call the cancel function when the TLS profile changes", func() {
+				profile, err := GetTLSProfileIfOpenShift(ctx, k8sClient, logger)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(profile).NotTo(BeNil())
+				managerCancel, managerDone := startTLSProfileWatcher(profile, func() {
+					cancelFuncCalled.Store(true)
+				}, logger)
+				defer func() {
+					managerCancel()
+					Eventually(managerDone, maxWait, interval).Should(BeClosed())
+				}()
+
 				clusterAPIServer.Spec.TLSSecurityProfile = &ocpconfigv1.TLSSecurityProfile{
 					Modern: &ocpconfigv1.ModernTLSProfile{},
 					Type:   ocpconfigv1.TLSProfileModernType,
+				}
+				Expect(k8sClient.Update(ctx, clusterAPIServer)).To(Succeed())
+
+				Eventually(func() bool {
+					return cancelFuncCalled.Load()
+				}, maxWait, interval).Should(BeTrue())
+			})
+		})
+
+		When("a TLS profile watcher starts with custom group preferences", func() {
+			var cancelFuncCalled atomic.Bool
+
+			BeforeEach(func() {
+				cancelFuncCalled.Store(false)
+			})
+
+			It("Should call the cancel function when only TLS groups change", func() {
+				clusterAPIServer.Spec.TLSSecurityProfile = &ocpconfigv1.TLSSecurityProfile{
+					Custom: &ocpconfigv1.CustomTLSProfile{
+						TLSProfileSpec: ocpconfigv1.TLSProfileSpec{
+							MinTLSVersion: ocpconfigv1.VersionTLS12,
+							Ciphers:       []string{testCipher},
+							Groups:        []ocpconfigv1.TLSGroup{ocpconfigv1.TLSGroupX25519},
+						},
+					},
+					Type: ocpconfigv1.TLSProfileCustomType,
+				}
+				Expect(k8sClient.Update(ctx, clusterAPIServer)).To(Succeed())
+
+				profile, err := GetTLSProfileIfOpenShift(ctx, k8sClient, logger)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(profile).NotTo(BeNil())
+				Expect(profile.Groups).To(Equal([]ocpconfigv1.TLSGroup{ocpconfigv1.TLSGroupX25519}))
+
+				managerCancel, managerDone := startTLSProfileWatcher(profile, func() {
+					cancelFuncCalled.Store(true)
+				}, logger)
+				defer func() {
+					managerCancel()
+					Eventually(managerDone, maxWait, interval).Should(BeClosed())
+				}()
+
+				Consistently(func() bool {
+					return cancelFuncCalled.Load()
+				}, 500*time.Millisecond, interval).Should(BeFalse())
+
+				clusterAPIServer.Spec.TLSSecurityProfile.Custom.Groups = []ocpconfigv1.TLSGroup{
+					ocpconfigv1.TLSGroupSecP256r1,
 				}
 				Expect(k8sClient.Update(ctx, clusterAPIServer)).To(Succeed())
 
@@ -439,6 +464,31 @@ var _ = Describe("A cluster w/ StorageContextConstraints", func() {
 
 const maxWait = 10 * time.Second
 const interval = 250 * time.Millisecond
+
+func startTLSProfileWatcher(profile *ocpconfigv1.TLSProfileSpec,
+	onProfileChange func(), logger logr.Logger) (context.CancelFunc, chan struct{}) {
+	testManager, err := ctrl.NewManager(cfg, ctrl.Options{
+		Scheme:  scheme.Scheme,
+		Metrics: metricsserver.Options{BindAddress: "0"},
+		Controller: config.Controller{
+			SkipNameValidation: ptr.To(true),
+		},
+	})
+	Expect(err).NotTo(HaveOccurred())
+	Expect(InitTLSSecurityProfileWatcherWithManager(testManager,
+		*profile, logger, onProfileChange)).To(Succeed())
+
+	managerCtx, managerCancel := context.WithCancel(ctx)
+	managerDone := make(chan struct{})
+	go func() {
+		defer GinkgoRecover()
+		defer close(managerDone)
+		err := testManager.Start(managerCtx)
+		Expect(err).NotTo(HaveOccurred())
+	}()
+
+	return managerCancel, managerDone
+}
 
 func deleteScc(scc *ocpsecurityv1.SecurityContextConstraints) {
 	// Delete's scc and uses Eventually() to check that it's completed the deletion

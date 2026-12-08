@@ -1,0 +1,238 @@
+---
+- name: Write a unique source payload for {{ tls_profile.name }}
+  include_role:
+    name: write_to_pvc
+  vars:
+    data: "TLS profile {{ tls_profile.name }} case {{ tls_profile_index }}"
+    path: "/datafile-{{ tls_profile_index }}"
+    pvc_name: "{{ source_pvc_name }}"
+
+- name: Read TLS groups supported by the destination mover
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - -n
+      - "{{ namespace }}"
+      - exec
+      - "{{ destination_pods.resources[0].metadata.name }}"
+      - -c
+      - rsync-tls
+      - --
+      - /bin/bash
+      - -c
+      - openssl list -all-tls-groups -tls1_3
+  register: supported_tls_groups
+  changed_when: false
+
+- name: Select the effective groups for {{ tls_profile.name }}
+  ansible.builtin.set_fact:
+    tls_effective_groups: >-
+      {{ tls_profile.groups | map('lower')
+         | select('in', supported_tls_groups.stdout | trim | split(':') | map('lower') | list) | list }}
+
+- name: Require at least one supported group for {{ tls_profile.name }}
+  ansible.builtin.assert:
+    that:
+      - tls_effective_groups | length > 0
+
+- name: Start destination server with {{ tls_profile.name }} groups
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - -n
+      - "{{ namespace }}"
+      - exec
+      - "{{ destination_pods.resources[0].metadata.name }}"
+      - -c
+      - rsync-tls
+      - --
+      - /bin/bash
+      - -c
+      - >-
+        TLS_GROUPS="$1" SSL_GROUPS="$1" /bin/bash /tmp/server.sh
+      - _
+      - "{{ tls_profile.groups | join(':') }}"
+  async: 7200
+  poll: 0
+  register: destination_server
+
+- name: Wait for destination TLS configuration to contain {{ tls_profile.name }} groups
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - -n
+      - "{{ namespace }}"
+      - exec
+      - "{{ destination_pods.resources[0].metadata.name }}"
+      - -c
+      - rsync-tls
+      - --
+      - grep
+      - -iFqx
+      - "curves = {{ tls_effective_groups | join(':') }}"
+      - /tmp/stunnel.conf
+  register: stunnel_config
+  until: stunnel_config.rc == 0
+  retries: 60
+  delay: 1
+  changed_when: false
+
+- name: Wait for {{ tls_profile.name }} listener to be ready
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - -n
+      - "{{ namespace }}"
+      - exec
+      - "{{ destination_pods.resources[0].metadata.name }}"
+      - -c
+      - rsync-tls
+      - --
+      - /bin/bash
+      - -c
+      - >-
+        test -s /tmp/stunnel.pid &&
+        stunnel_pid="$(cat /tmp/stunnel.pid)" &&
+        kill -0 "$stunnel_pid" &&
+        grep -Eq '^accept = (:::)?8000$' /tmp/stunnel.conf &&
+        exec 3<>/dev/tcp/127.0.0.1/8000
+  register: destination_listener
+  until: destination_listener.rc == 0
+  retries: 900
+  delay: 1
+  changed_when: false
+
+- name: Confirm destination TLS configuration contains the supported profile groups
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - -n
+      - "{{ namespace }}"
+      - exec
+      - "{{ destination_pods.resources[0].metadata.name }}"
+      - -c
+      - rsync-tls
+      - --
+      - grep
+      - -iFqx
+      - "curves = {{ tls_effective_groups | join(':') }}"
+      - /tmp/stunnel.conf
+  changed_when: false
+
+- name: Create a fresh Direct-mode ReplicationSource for {{ tls_profile.name }}
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: volsync.backube/v1alpha1
+      kind: ReplicationSource
+      metadata:
+        name: "source-{{ tls_profile_index }}"
+        namespace: "{{ namespace }}"
+      spec:
+        sourcePVC: "{{ source_pvc_name }}"
+        trigger:
+          schedule: "0 0 1 1 *"
+        rsyncTLS:
+          keySecret: "{{ destination_key_secret }}"
+          address: "{{ destination_address }}"
+          copyMethod: Direct
+          moverSecurityContext: "{{ podSecurityContext | default(omit) }}"
+
+- name: Wait for source mover result
+  kubernetes.core.k8s_info:
+    api_version: volsync.backube/v1alpha1
+    kind: ReplicationSource
+    name: "source-{{ tls_profile_index }}"
+    namespace: "{{ namespace }}"
+  register: source_status
+  until: >
+    source_status.resources | length == 1 and
+    source_status.resources[0].status.latestMoverStatus is defined and
+    source_status.resources[0].status.latestMoverStatus.result is defined and
+    source_status.resources[0].status.latestMoverStatus.result in
+      ["Successful", "Failed"]
+  retries: 300
+  delay: 1
+
+- name: Assert source client transfer succeeded using {{ tls_profile.name }}
+  ansible.builtin.assert:
+    that:
+      - source_status.resources[0].status.latestMoverStatus.result == "Successful"
+    fail_msg: >-
+      Replication failed for TLS profile {{ tls_profile.name }}:
+      {{ source_status.resources[0].status.latestMoverStatus }}
+
+- name: Verify completed source synchronization
+  include_role:
+    name: verify_sync_status
+  vars:
+    cr_kind: ReplicationSource
+    cr_name: "source-{{ tls_profile_index }}"
+    mode: completion
+
+- name: Wait for destination server exec to stop naturally
+  ansible.builtin.async_status:
+    jid: "{{ destination_server.ansible_job_id }}"
+  register: destination_server_result
+  until: destination_server_result.finished
+  retries: 60
+  delay: 1
+
+- name: Assert destination server exited successfully
+  ansible.builtin.assert:
+    that:
+      - destination_server_result.rc == 0
+
+- name: Verify listener stopped naturally
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - -n
+      - "{{ namespace }}"
+      - exec
+      - "{{ destination_pods.resources[0].metadata.name }}"
+      - -c
+      - rsync-tls
+      - --
+      - /bin/bash
+      - -c
+      - >-
+        awk 'NR > 1 && $2 ~ /:1F40$/ && $4 == "0A" { found = 1 } END { exit found ? 1 : 0 }' /proc/net/tcp /proc/net/tcp6
+  changed_when: false
+
+- name: Verify destination file for {{ tls_profile.name }} in the mounted PVC
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - -n
+      - "{{ namespace }}"
+      - exec
+      - "{{ destination_pods.resources[0].metadata.name }}"
+      - -c
+      - rsync-tls
+      - --
+      - /bin/bash
+      - -c
+      - >-
+        test "$(cat '/data/datafile-{{ tls_profile_index }}')" =
+        "TLS profile {{ tls_profile.name }} case {{ tls_profile_index }}"
+  changed_when: false
+
+- name: Delete the source ReplicationSource before the next TLS profile
+  kubernetes.core.k8s:
+    state: absent
+    api_version: volsync.backube/v1alpha1
+    kind: ReplicationSource
+    name: "source-{{ tls_profile_index }}"
+    namespace: "{{ namespace }}"
+
+- name: Wait for source mover Job cleanup
+  kubernetes.core.k8s_info:
+    api_version: batch/v1
+    kind: Job
+    name: "volsync-rsync-tls-src-source-{{ tls_profile_index }}"
+    namespace: "{{ namespace }}"
+  register: source_job_cleanup
+  until: source_job_cleanup.resources | length == 0
+  retries: 120
+  delay: 1

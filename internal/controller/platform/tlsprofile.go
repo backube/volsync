@@ -59,12 +59,24 @@ func GetTLSProfileIfOpenShift(ctx context.Context, k8sClient client.Client,
 	return p.TLSSecurityProfileSpec, nil
 }
 
+// StunnelGroupsFromTLSProfile passes OpenShift's IANA group names through to
+// stunnel/OpenSSL. Do not use Go CurveID conversion here: mover image
+// capabilities can differ from the operator's Go runtime.
+func StunnelGroupsFromTLSProfile(groups []ocpconfigv1.TLSGroup) []string {
+	mapped := make([]string, 0, len(groups))
+	for _, group := range groups {
+		mapped = append(mapped, string(group))
+	}
+
+	return mapped
+}
+
 func GetTLSConfigFromProfile(tlsSecurityProfileSpec ocpconfigv1.TLSProfileSpec, logger logr.Logger) func(*tls.Config) {
 	// Create the TLS configuration function for the server endpoints.
-	tlsConfig, unsupportedCiphers := ocptls.NewTLSConfigFromProfile(tlsSecurityProfileSpec)
-	if len(unsupportedCiphers) > 0 {
-		logger.Info("TLS configuration contains unsupported ciphers that will be ignored",
-			"unsupportedCiphers", unsupportedCiphers)
+	tlsConfig, unsupportedSettings := ocptls.NewTLSConfigFromProfile(tlsSecurityProfileSpec)
+	if len(unsupportedSettings) > 0 {
+		logger.Info("TLS configuration contains unsupported settings that will be ignored",
+			"unsupportedSettings", unsupportedSettings)
 	}
 
 	return tlsConfig
@@ -84,7 +96,9 @@ func InitTLSSecurityProfileWatcherWithManager(mgr manager.Manager,
 				"oldMinTLSVersion", oldProfile.MinTLSVersion,
 				"newMinTLSVersion", newProfile.MinTLSVersion,
 				"oldCiphers", oldProfile.Ciphers,
-				"newCiphers", newProfile.Ciphers)
+				"newCiphers", newProfile.Ciphers,
+				"oldGroups", oldProfile.Groups,
+				"newGroups", newProfile.Groups)
 			// Cancel the context to trigger a graceful shutdown of the manager.
 			// The operator will be restarted by the deployment controller.
 			cancelFunc()

@@ -1,0 +1,187 @@
+---
+- hosts: localhost
+  tags:
+    - e2e
+    - rsync_tls
+    - tls_group_preferences
+  tasks:
+    - name: Load built-in TLS profiles generated from pinned OpenShift API
+      ansible.builtin.include_vars:
+        file: vars/rsync_tls_profiles.yml
+
+    - name: Validate generated built-in OpenShift TLS profiles
+      ansible.builtin.assert:
+        that:
+          - tls_profiles is sequence and tls_profiles is not string
+          - tls_profiles | length > 0
+          - tls_profiles | select('mapping') | list | length == tls_profiles | length
+          - tls_profiles | selectattr('name', 'defined') | list | length == tls_profiles | length
+          - tls_profiles | selectattr('name', 'string') | list | length == tls_profiles | length
+          - tls_profiles | rejectattr('name', 'equalto', '') | list | length == tls_profiles | length
+          - tls_profiles | selectattr('groups', 'defined') | list | length == tls_profiles | length
+          - tls_profiles | selectattr('groups', 'sequence') | list | length == tls_profiles | length
+          - tls_profiles | selectattr('groups', 'truthy') | list | length == tls_profiles | length
+
+    - name: Create test namespace
+      include_role:
+        name: create_namespace
+
+    - name: Probe cluster information
+      include_role:
+        name: gather_cluster_info
+
+    - name: Define podSecurityContext on non-OpenShift
+      ansible.builtin.set_fact:
+        podSecurityContext:
+          fsGroup: 5678
+          runAsGroup: 5678
+          runAsNonRoot: true
+          runAsUser: 1234
+          seccompProfile:
+            type: RuntimeDefault
+      when: not cluster_info.is_openshift
+
+    - name: Create shared source PVC
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: data-source
+            namespace: "{{ namespace }}"
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+
+    - name: Create shared destination PVC
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: data-destination
+            namespace: "{{ namespace }}"
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+
+    - name: Create one unpaused Direct-mode debug ReplicationDestination
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: volsync.backube/v1alpha1
+          kind: ReplicationDestination
+          metadata:
+            name: destination
+            namespace: "{{ namespace }}"
+            annotations:
+              volsync.backube/enable-debug-mover: "true"
+          spec:
+            rsyncTLS:
+              destinationPVC: data-destination
+              copyMethod: Direct
+              moverSecurityContext: "{{ podSecurityContext | default(omit) }}"
+
+    - name: Wait for VolSync-created destination Job
+      kubernetes.core.k8s_info:
+        api_version: batch/v1
+        kind: Job
+        name: volsync-rsync-tls-dst-destination
+        namespace: "{{ namespace }}"
+      register: destination_job
+      until: destination_job.resources | length == 1
+      retries: 300
+      delay: 1
+
+    - name: Wait for VolSync destination Pod to be ready
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Pod
+        namespace: "{{ namespace }}"
+        label_selectors:
+          - job-name=volsync-rsync-tls-dst-destination
+      register: destination_pods
+      until: >
+        destination_pods.resources | length == 1 and
+        destination_pods.resources[0].status.phase == "Running" and
+        destination_pods.resources[0].status.containerStatuses[0].ready
+      retries: 300
+      delay: 1
+
+    - name: Assert VolSync configured the destination debug mover
+      ansible.builtin.assert:
+        that:
+          - >-
+            destination_job.resources[0].spec.template.spec.containers[0].env
+            | selectattr('name', 'equalto', 'DEBUG_MOVER')
+            | selectattr('value', 'equalto', '1')
+            | list | length == 1
+          - >-
+            destination_job.resources[0].spec.template.spec.volumes
+            | selectattr('name', 'equalto', 'data')
+            | map(attribute='persistentVolumeClaim.claimName')
+            | list == ["data-destination"]
+
+    - name: Read destination Service and key Secret from Pod spec
+      ansible.builtin.set_fact:
+        destination_key_secret: >-
+          {{ destination_job.resources[0].spec.template.spec.volumes
+             | selectattr('name', 'equalto', 'keys')
+             | map(attribute='secret.secretName') | first }}
+
+    - name: Read destination Service address
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Service
+        name: volsync-rsync-tls-dst-destination
+        namespace: "{{ namespace }}"
+      register: destination_service
+      until: >
+        destination_service.resources | length == 1 and
+        destination_service.resources[0].spec.clusterIP is defined and
+        destination_service.resources[0].spec.clusterIP != "None"
+      retries: 300
+      delay: 1
+
+    - name: Set destination address from Service
+      ansible.builtin.set_fact:
+        destination_address: >-
+          {{ destination_service.resources[0].spec.clusterIP }}
+
+    - name: Wait for VolSync debug wrapper to copy server script
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - -n
+          - "{{ namespace }}"
+          - exec
+          - "{{ destination_pods.resources[0].metadata.name }}"
+          - -c
+          - rsync-tls
+          - --
+          - test
+          - -f
+          - /tmp/server.sh
+      register: debug_script
+      until: debug_script.rc == 0
+      retries: 30
+      delay: 1
+      changed_when: false
+
+    - name: Test built-in TLS profiles sequentially
+      ansible.builtin.include_tasks: tasks/rsync_tls_group_preferences_case.yml
+      loop: "{{ tls_profiles }}"
+      loop_control:
+        loop_var: tls_profile
+        index_var: tls_profile_index
+        label: "{{ tls_profile.name }}"
+      vars:
+        source_pvc_name: data-source

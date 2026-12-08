@@ -260,6 +260,17 @@ spec:
                           type: string
                         type: array
                         x-kubernetes-list-type: atomic
+                      groups:
+                        description: |-
+                          groups is an optional, ordered field used to specify the supported groups
+                          (formerly known as elliptic curves) that are used during the TLS handshake.
+                          Operators may remove entries that their operands do not support.
+                        items:
+                          type: string
+                        maxItems: 7
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: set
                       minTLSVersion:
                         description: |-
                           minTLSVersion is used to specify the minimal version of the TLS protocol
