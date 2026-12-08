@@ -28,7 +28,7 @@
   ansible.builtin.set_fact:
     tls_effective_groups: >-
       {{ tls_profile.groups | map('lower')
-         | select('in', supported_tls_groups.stdout.split(':') | map('lower') | list) | list }}
+         | select('in', supported_tls_groups.stdout | trim | split(':') | map('lower') | list) | list }}
 
 - name: Require at least one supported group for {{ tls_profile.name }}
   ansible.builtin.assert:
