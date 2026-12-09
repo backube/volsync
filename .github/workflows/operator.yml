@@ -527,8 +527,14 @@ jobs:
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       (github.ref == 'refs/heads/main')
     runs-on: ubuntu-26.04
+    timeout-minutes: 45
     permissions:
       contents: write
+    # Serialize runs of this job so concurrent pushes to main do not race the
+    # ffwd push. Do not cancel an in-progress run; let it finish.
+    concurrency:
+      group: ffwd-release-branch-${{ github.repository }}
+      cancel-in-progress: false
 
     steps:
       - name: Skip ffwd job check
@@ -545,14 +551,129 @@ jobs:
 
       - name: ffwd
         if: ${{ env.FFWD_RELEASE_BRANCH != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
           echo "ffwding $FFWD_RELEASE_BRANCH to latest from main ..."
           git config user.name "ffwd workflow"
           git config user.email ""
-          git fetch origin $FFWD_RELEASE_BRANCH
-          git checkout $FFWD_RELEASE_BRANCH
-          git merge origin/main --ff-only
-          git push origin $FFWD_RELEASE_BRANCH
+          # Do not rely solely on checkout's fetch-depth; fetch the exact refs we need.
+          git fetch origin main "$FFWD_RELEASE_BRANCH"
+          TARGET_SHA=$(git rev-parse origin/main)
+          echo "Target SHA (tip of origin/main): $TARGET_SHA"
+
+          REQUIRED_CHECKS=("Build docs" "DCO" "Successful e2e tests")
+          POLL_INTERVAL=30
+          CHECK_TIMEOUT=1500  # 25 minutes
+
+          # Wait until the required status checks for TARGET_SHA report success.
+          # The release branch is protected and requires these checks; the
+          # GITHUB_TOKEN cannot bypass them, so pushing before they finish is
+          # rejected with GH006 (protected branch hook declined). The DCO check
+          # suite in particular can still be "queued" when this job starts.
+          # See backube/volsync#2242.
+          wait_for_required_checks() {
+            local sha="$1" timeout="$2"
+            local deadline=$(( SECONDS + timeout ))
+            while true; do
+              local pending=() failed=()
+              local checks_json status_json
+              # One gh api call per endpoint per poll; per_page=100 is plenty.
+              # Do not use --paginate here: concatenated JSON documents break jq.
+              checks_json=$(gh api "repos/${GH_REPO}/commits/${sha}/check-runs?per_page=100")
+              status_json=$(gh api "repos/${GH_REPO}/commits/${sha}/status?per_page=100")
+              for ctx in "${REQUIRED_CHECKS[@]}"; do
+                # Satisfied via Checks API: latest check run with this exact name succeeded?
+                local check_ok=false
+                if jq -e --arg n "$ctx" \
+                    '([.check_runs[] | select(.name == $n)] | sort_by(.started_at // "") | last | .conclusion) == "success"' \
+                    <<< "$checks_json" > /dev/null; then
+                  check_ok=true
+                fi
+                # Satisfied via Status API: combined status carries this exact context as success?
+                local status_ok=false
+                if jq -e --arg n "$ctx" \
+                    'any(.statuses[]; .context == $n and .state == "success")' \
+                    <<< "$status_json" > /dev/null; then
+                  status_ok=true
+                fi
+                if $check_ok || $status_ok; then
+                  echo "  [satisfied] $ctx"
+                  continue
+                fi
+                # Definitively failed? Waiting will not help, so fail fast.
+                local conclusion status_state
+                conclusion=$(jq -r --arg n "$ctx" \
+                  '[.check_runs[] | select(.name == $n)] | sort_by(.started_at // "") | last | .conclusion // ""' \
+                  <<< "$checks_json")
+                status_state=$(jq -r --arg n "$ctx" \
+                  '[.statuses[] | select(.context == $n)] | last | .state // ""' \
+                  <<< "$status_json")
+                if [[ "$conclusion" == "failure" || "$conclusion" == "cancelled" || "$conclusion" == "timed_out" || "$conclusion" == "action_required" ]]; then
+                  failed+=("$ctx (check-run conclusion: $conclusion)")
+                elif [[ "$status_state" == "failure" || "$status_state" == "error" ]]; then
+                  failed+=("$ctx (status state: $status_state)")
+                else
+                  pending+=("$ctx")
+                  echo "  [pending]   $ctx"
+                fi
+              done
+              if (( ${#failed[@]} > 0 )); then
+                echo "::error::Required check(s) failed for ${sha}: ${failed[*]}"
+                return 1
+              fi
+              if (( ${#pending[@]} == 0 )); then
+                echo "All required checks satisfied for ${sha}."
+                return 0
+              fi
+              if (( SECONDS >= deadline )); then
+                echo "::error::Timed out after ${timeout}s waiting for required check(s) on ${sha}: ${pending[*]}"
+                return 1
+              fi
+              echo "Waiting ${POLL_INTERVAL}s for: ${pending[*]}"
+              sleep "$POLL_INTERVAL"
+            done
+          }
+
+          if ! wait_for_required_checks "$TARGET_SHA" "$CHECK_TIMEOUT"; then
+            exit 1
+          fi
+
+          git checkout "$FFWD_RELEASE_BRANCH"
+          if ! git merge --ff-only origin/main; then
+            echo "::error::Cannot fast-forward $FFWD_RELEASE_BRANCH to main: the release branch has diverged from main (likely a direct commit, e.g. a cherry-pick, Renovate update, or hotfix). A maintainer must reconcile the branch manually."
+            exit 1
+          fi
+
+          # Push with retry; branch protection can still reject the push if a
+          # check is re-queued or flips, so retry a few times before giving up.
+          max_attempts=5
+          attempt=1
+          pushed=false
+          while (( attempt <= max_attempts )); do
+            echo "Push attempt ${attempt} of ${max_attempts} ..."
+            if git push origin "$FFWD_RELEASE_BRANCH"; then
+              pushed=true
+              break
+            fi
+            echo "Push attempt ${attempt} failed."
+            if (( attempt < max_attempts )); then
+              # Cheap re-verification that the required checks are still green.
+              echo "Re-verifying required checks before retry ..."
+              if ! wait_for_required_checks "$TARGET_SHA" 120; then
+                echo "::error::Required checks for ${TARGET_SHA} are no longer satisfied; aborting push retries."
+                exit 1
+              fi
+              sleep 20
+            fi
+            attempt=$(( attempt + 1 ))
+          done
+          if ! $pushed; then
+            echo "::error::Failed to push $FFWD_RELEASE_BRANCH after ${max_attempts} attempts."
+            exit 1
+          fi
           echo "ffwding complete."
 
   # This is a dummy job that gates whether the container image artifacts should
