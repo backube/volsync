@@ -75,6 +75,29 @@ When creating a release branch use the format `release-X.Y`. For example
 * In the main branch, edit the [periodic.yml](.github/workflows/periodic.yml)
   github actions workflow to enable periodic builds for the newly created
   `release-X.Y` branch.
+* Configure the branch protection required status checks for the new
+  `release-X.Y` branch. The branch protection rule itself must first exist
+  (created or verified by a maintainer); the command below only updates the
+  `required_status_checks` portion of the existing rule.
+  * Do NOT require the `DCO` check. The DCO GitHub App only creates its check
+    runs on `pull_request` events; it never completes on the `main`-branch
+    merge commits that the `ffwd-to-release-br` workflow fast-forwards to the
+    release branch. Requiring DCO there blocks every fast-forward push
+    (GH006) and the job can never succeed. DCO remains enforced on all PRs to
+    `main`, so sign-off is still guaranteed.
+  * Keep `Build docs` and `Successful e2e tests` (GitHub Actions,
+    `app_id` 15368), matching how `release-0.18` is configured. The default
+    required checks created for a new branch may include `DCO` and must be
+    adjusted.
+  * Adjusting the required checks requires repo admin permission. Replace
+    `RELEASE_BRANCH` with the new branch name:
+
+    ```bash
+    echo '{"strict": false, "checks": [{"context": "Build docs", "app_id": 15368}, {"context": "Successful e2e tests", "app_id": 15368}]}' | \
+      gh api --method PATCH \
+        repos/backube/volsync/branches/RELEASE_BRANCH/protection/required_status_checks \
+        --input -
+    ```
 
 ## Creating/Updating the operator bundle
 

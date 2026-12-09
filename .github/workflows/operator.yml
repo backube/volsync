@@ -564,15 +564,21 @@ jobs:
           TARGET_SHA=$(git rev-parse origin/main)
           echo "Target SHA (tip of origin/main): $TARGET_SHA"
 
-          REQUIRED_CHECKS=("Build docs" "DCO" "Successful e2e tests")
+          REQUIRED_CHECKS=("Build docs" "Successful e2e tests")
           POLL_INTERVAL=30
           CHECK_TIMEOUT=1500  # 25 minutes
 
           # Wait until the required status checks for TARGET_SHA report success.
           # The release branch is protected and requires these checks; the
           # GITHUB_TOKEN cannot bypass them, so pushing before they finish is
-          # rejected with GH006 (protected branch hook declined). The DCO check
-          # suite in particular can still be "queued" when this job starts.
+          # rejected with GH006 (protected branch hook declined).
+          # The release branch intentionally does NOT require the DCO check:
+          # the DCO GitHub App only creates its check runs on pull_request
+          # events and never produces one on the main-branch merge commits that
+          # this job fast-forwards to the release branch. DCO is still enforced
+          # on every PR to main, so sign-off is still guaranteed. Branch
+          # protection for release branches must therefore not require DCO
+          # (see Procedures.md, "Creating a release branch").
           # See backube/volsync#2242.
           wait_for_required_checks() {
             local sha="$1" timeout="$2"
