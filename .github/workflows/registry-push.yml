@@ -74,7 +74,7 @@ jobs:
 
       - name: Import and merge container image
         run: |
-          MANIFEST=""
+          SOURCES=""
           for i in /tmp/${{ inputs.artifact-name }}-*/${{ inputs.image-filename }}; do
             docker load -i $i
             docker inspect ${{ inputs.image-name }}:latest
@@ -82,12 +82,11 @@ jobs:
             SINGLE_IMAGE=localhost:5000/${{ inputs.image-name }}:$ARCH_TAG
             docker tag ${{ inputs.image-name }} $SINGLE_IMAGE
             docker push $SINGLE_IMAGE
-            MANIFEST="$MANIFEST --amend $SINGLE_IMAGE"
+            SOURCES="$SOURCES $SINGLE_IMAGE"
           done
           LOCAL_IMAGE=localhost:5000/${{ inputs.image-name }}
-          docker manifest create --insecure $LOCAL_IMAGE $MANIFEST
-          docker manifest push $LOCAL_IMAGE
-          docker manifest inspect $LOCAL_IMAGE
+          docker buildx imagetools create -t $LOCAL_IMAGE $SOURCES
+          docker buildx imagetools inspect $LOCAL_IMAGE
         if: ${{ inputs.multiarch }}
 
       - name: Login to registry
