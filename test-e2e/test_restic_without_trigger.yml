@@ -116,8 +116,8 @@
       register: res
       until: >
         res.resources | length > 0 and
-        res.resources[0].status.conditions | length > 0 and
         res.resources[0].status.conditions is defined and
+        res.resources[0].status.conditions | length > 0 and
         res.resources[0].status.conditions | selectattr('type', '==', 'Synchronizing')
           | map(attribute='status') | list | first == 'True'
       delay: 1

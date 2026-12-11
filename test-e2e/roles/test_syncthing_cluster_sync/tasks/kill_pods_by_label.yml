@@ -18,3 +18,10 @@
     namespace: "{{ st_namespace }}"
     label_selectors:
       - "app.kubernetes.io/component=syncthing-mover"
+  register: res
+  # The module deletes the pods it listed one at a time and fails if one is
+  # already gone, e.g. during a rollout. A retry lists the pods again and
+  # deletes them.
+  until: res is not failed
+  retries: 5
+  delay: 1
