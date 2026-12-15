@@ -24,10 +24,9 @@ import (
 	"github.com/restic/restic/internal/restic"
 	rtest "github.com/restic/restic/internal/test"
 	"github.com/restic/restic/internal/ui/progress"
-	restoreui "github.com/restic/restic/internal/ui/restore"
 )
 
-type Node interface{}
+type Node any
 
 type Snapshot struct {
 	Nodes map[string]Node
@@ -391,8 +390,7 @@ func TestRestorer(t *testing.T) {
 				return nil
 			}
 
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+			ctx := t.Context()
 
 			countRestoredFiles, err := res.RestoreTo(ctx, tempdir)
 			if err != nil {
@@ -400,7 +398,7 @@ func TestRestorer(t *testing.T) {
 			}
 
 			if len(test.ErrorsMust)+len(test.ErrorsMay) == 0 {
-				_, err = res.VerifyFiles(ctx, tempdir, countRestoredFiles, nil)
+				_, err = res.VerifyFiles(ctx, tempdir, countRestoredFiles, restic.NoopCounter)
 				rtest.OK(t, err)
 			}
 
@@ -489,8 +487,7 @@ func TestRestorerRelative(t *testing.T) {
 				return nil
 			}
 
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+			ctx := t.Context()
 
 			countRestoredFiles, err := res.RestoreTo(ctx, "restore")
 			if err != nil {
@@ -744,8 +741,7 @@ func TestRestorerTraverseTree(t *testing.T) {
 			res.SelectFilter = test.Select
 
 			tempdir := rtest.TempDir(t)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+			ctx := t.Context()
 
 			// make sure we're creating a new subdir of the tempdir
 			target := filepath.Join(tempdir, "target")
@@ -835,8 +831,7 @@ func TestRestorerConsistentTimestampsAndPermissions(t *testing.T) {
 	}
 
 	tempdir := rtest.TempDir(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	_, err := res.RestoreTo(ctx, tempdir)
 	rtest.OK(t, err)
@@ -873,8 +868,7 @@ func TestVerifyCancel(t *testing.T) {
 	res := NewRestorer(repo, sn, Options{})
 
 	tempdir := rtest.TempDir(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	countRestoredFiles, err := res.RestoreTo(ctx, tempdir)
 	rtest.OK(t, err)
 	err = os.WriteFile(filepath.Join(tempdir, "foo"), []byte("bar"), 0644)
@@ -886,7 +880,7 @@ func TestVerifyCancel(t *testing.T) {
 		return err
 	}
 
-	nverified, err := res.VerifyFiles(ctx, tempdir, countRestoredFiles, nil)
+	nverified, err := res.VerifyFiles(ctx, tempdir, countRestoredFiles, restic.NoopCounter)
 	rtest.Equals(t, 0, nverified)
 	rtest.Assert(t, err != nil, "nil error from VerifyFiles")
 	rtest.Equals(t, 1, len(errs))
@@ -914,8 +908,7 @@ func TestRestorerSparseFiles(t *testing.T) {
 	res := NewRestorer(repo, sn, Options{Sparse: true})
 
 	tempdir := rtest.TempDir(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	_, err = res.RestoreTo(ctx, tempdir)
 	rtest.OK(t, err)
@@ -964,7 +957,7 @@ func saveSnapshotsAndOverwrite(t *testing.T, baseSnapshot Snapshot, overwriteSna
 	countRestoredFiles, err := res.RestoreTo(ctx, tempdir)
 	rtest.OK(t, err)
 
-	_, err = res.VerifyFiles(ctx, tempdir, countRestoredFiles, nil)
+	_, err = res.VerifyFiles(ctx, tempdir, countRestoredFiles, restic.NoopCounter)
 	rtest.OK(t, err)
 
 	return tempdir
@@ -985,22 +978,6 @@ func TestRestorerSparseOverwrite(t *testing.T) {
 
 	opts := Options{Sparse: true, Overwrite: OverwriteAlways}
 	saveSnapshotsAndOverwrite(t, baseSnapshot, sparseSnapshot, opts, opts)
-}
-
-type printerMock struct {
-	s restoreui.State
-	progress.NoopPrinter
-}
-
-func (p *printerMock) Update(_ restoreui.State, _ time.Duration) {
-}
-func (p *printerMock) Error(_ string, _ error) error {
-	return nil
-}
-func (p *printerMock) CompleteItem(_ restoreui.ItemAction, _ string, _ uint64) {
-}
-func (p *printerMock) Finish(s restoreui.State, _ time.Duration) {
-	p.s = s
 }
 
 func TestRestorerOverwriteBehavior(t *testing.T) {
@@ -1032,7 +1009,7 @@ func TestRestorerOverwriteBehavior(t *testing.T) {
 	var tests = []struct {
 		Overwrite OverwriteBehavior
 		Files     map[string]string
-		Progress  restoreui.State
+		Progress  progressState
 	}{
 		{
 			Overwrite: OverwriteAlways,
@@ -1041,7 +1018,7 @@ func TestRestorerOverwriteBehavior(t *testing.T) {
 				"dirtest/file": "content: file2\n",
 				"dirtest/foo":  "content: foo",
 			},
-			Progress: restoreui.State{
+			Progress: progressState{
 				FilesFinished:   4,
 				FilesTotal:      4,
 				FilesSkipped:    0,
@@ -1057,7 +1034,7 @@ func TestRestorerOverwriteBehavior(t *testing.T) {
 				"dirtest/file": "content: file2\n",
 				"dirtest/foo":  "content: foo",
 			},
-			Progress: restoreui.State{
+			Progress: progressState{
 				FilesFinished:   4,
 				FilesTotal:      4,
 				FilesSkipped:    0,
@@ -1073,7 +1050,7 @@ func TestRestorerOverwriteBehavior(t *testing.T) {
 				"dirtest/file": "content: file\n",
 				"dirtest/foo":  "content: foobar",
 			},
-			Progress: restoreui.State{
+			Progress: progressState{
 				FilesFinished:   2,
 				FilesTotal:      2,
 				FilesSkipped:    2,
@@ -1089,7 +1066,7 @@ func TestRestorerOverwriteBehavior(t *testing.T) {
 				"dirtest/file": "content: file\n",
 				"dirtest/foo":  "content: foobar",
 			},
-			Progress: restoreui.State{
+			Progress: progressState{
 				FilesFinished:   1,
 				FilesTotal:      1,
 				FilesSkipped:    3,
@@ -1102,8 +1079,7 @@ func TestRestorerOverwriteBehavior(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run("", func(t *testing.T) {
-			mock := &printerMock{}
-			progress := restoreui.NewProgress(mock, 0)
+			progress := newTestProgress()
 			tempdir := saveSnapshotsAndOverwrite(t, baseSnapshot, overwriteSnapshot, Options{}, Options{Overwrite: test.Overwrite, Progress: progress})
 
 			for filename, content := range test.Files {
@@ -1118,8 +1094,7 @@ func TestRestorerOverwriteBehavior(t *testing.T) {
 				}
 			}
 
-			progress.Finish()
-			rtest.Equals(t, test.Progress, mock.s)
+			rtest.Equals(t, test.Progress, progress.state())
 		})
 	}
 }
@@ -1127,7 +1102,7 @@ func TestRestorerOverwriteBehavior(t *testing.T) {
 func TestRestorerOverwritePartial(t *testing.T) {
 	parts := make([]string, 100)
 	size := 0
-	for i := 0; i < len(parts); i++ {
+	for i := range parts {
 		parts[i] = fmt.Sprint(i)
 		size += len(parts[i])
 		if i < 8 {
@@ -1154,18 +1129,16 @@ func TestRestorerOverwritePartial(t *testing.T) {
 		},
 	}
 
-	mock := &printerMock{}
-	progress := restoreui.NewProgress(mock, 0)
+	progress := newTestProgress()
 	saveSnapshotsAndOverwrite(t, baseSnapshot, overwriteSnapshot, Options{}, Options{Overwrite: OverwriteAlways, Progress: progress})
-	progress.Finish()
-	rtest.Equals(t, restoreui.State{
+	rtest.Equals(t, progressState{
 		FilesFinished:   2,
 		FilesTotal:      2,
 		FilesSkipped:    0,
 		AllBytesWritten: uint64(size),
 		AllBytesTotal:   uint64(size),
 		AllBytesSkipped: 0,
-	}, mock.s)
+	}, progress.state())
 }
 
 func TestRestorerOverwriteSpecial(t *testing.T) {
@@ -1238,8 +1211,7 @@ func TestRestoreModified(t *testing.T) {
 
 	repo := repository.TestRepository(t)
 	tempdir := filepath.Join(rtest.TempDir(t), "target")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	for _, snapshot := range snapshots {
 		sn, id := saveSnapshot(t, repo, snapshot, noopGetGenericAttributes)
@@ -1248,7 +1220,7 @@ func TestRestoreModified(t *testing.T) {
 		res := NewRestorer(repo, sn, Options{Overwrite: OverwriteIfChanged})
 		countRestoredFiles, err := res.RestoreTo(ctx, tempdir)
 		rtest.OK(t, err)
-		n, err := res.VerifyFiles(ctx, tempdir, countRestoredFiles, nil)
+		n, err := res.VerifyFiles(ctx, tempdir, countRestoredFiles, restic.NoopCounter)
 		rtest.OK(t, err)
 		rtest.Equals(t, 2, n, "unexpected number of verified files")
 	}
@@ -1266,8 +1238,7 @@ func TestRestoreIfChanged(t *testing.T) {
 
 	repo := repository.TestRepository(t)
 	tempdir := filepath.Join(rtest.TempDir(t), "target")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	sn, id := saveSnapshot(t, repo, snapshot, noopGetGenericAttributes)
 	t.Logf("snapshot saved as %v", id.Str())
@@ -1323,8 +1294,7 @@ func TestRestoreDryRun(t *testing.T) {
 
 	repo := repository.TestRepository(t)
 	tempdir := filepath.Join(rtest.TempDir(t), "target")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	sn, id := saveSnapshot(t, repo, snapshot, noopGetGenericAttributes)
 	t.Logf("snapshot saved as %v", id.Str())
@@ -1347,8 +1317,7 @@ func TestRestoreDryRunDelete(t *testing.T) {
 	repo := repository.TestRepository(t)
 	tempdir := filepath.Join(rtest.TempDir(t), "target")
 	tempfile := filepath.Join(tempdir, "existing")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	rtest.OK(t, os.Mkdir(tempdir, 0o755))
 	f, err := os.Create(tempfile)
@@ -1473,8 +1442,7 @@ func TestRestoreDelete(t *testing.T) {
 	for _, test := range tests {
 		t.Run("", func(t *testing.T) {
 			res := NewRestorer(repo, sn, Options{})
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+			ctx := t.Context()
 
 			_, err := res.RestoreTo(ctx, tempdir)
 			rtest.OK(t, err)
@@ -1498,6 +1466,58 @@ func TestRestoreDelete(t *testing.T) {
 	}
 }
 
+func TestRestoreDeleteUnloadableTree(t *testing.T) {
+	repo := repository.TestRepository(t)
+	tempdir := rtest.TempDir(t)
+	ctx := t.Context()
+
+	// existing content in the target that is not known to the snapshot
+	rtest.OK(t, os.MkdirAll(filepath.Join(tempdir, "dir", "sub"), 0o755))
+	rtest.OK(t, os.WriteFile(filepath.Join(tempdir, "dir", "keep"), []byte("keep"), 0o644))
+	rtest.OK(t, os.WriteFile(filepath.Join(tempdir, "dir", "sub", "x"), []byte("x"), 0o644))
+
+	// the subtree of "dir" references a tree blob that does not exist
+	missing := restic.NewRandomID()
+	var treeID restic.ID
+	rtest.OK(t, repo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+		treeID = data.TestSaveNodes(t, ctx, uploader, []*data.Node{
+			{
+				Type:    data.NodeTypeDir,
+				Mode:    0o755,
+				Name:    "dir",
+				UID:     uint32(os.Getuid()),
+				GID:     uint32(os.Getgid()),
+				Subtree: &missing,
+			},
+		})
+		return nil
+	}))
+
+	sn, err := data.NewSnapshot([]string{"test"}, nil, "", time.Now())
+	rtest.OK(t, err)
+	sn.Tree = &treeID
+
+	res := NewRestorer(repo, sn, Options{Delete: true})
+	var errs []error
+	res.Error = func(location string, err error) error {
+		errs = append(errs, err)
+		return nil
+	}
+
+	_, err = res.RestoreTo(ctx, tempdir)
+	rtest.OK(t, err)
+	rtest.Assert(t, len(errs) > 0, "expected an error for the unloadable tree")
+
+	for _, fn := range []string{
+		filepath.Join("dir", "keep"),
+		filepath.Join("dir", "sub"),
+		filepath.Join("dir", "sub", "x"),
+	} {
+		_, err := os.Stat(filepath.Join(tempdir, fn))
+		rtest.OK(t, err)
+	}
+}
+
 func TestRestoreToFile(t *testing.T) {
 	snapshot := Snapshot{
 		Nodes: map[string]Node{
@@ -1511,8 +1531,7 @@ func TestRestoreToFile(t *testing.T) {
 	// create a file in the place of the target directory
 	rtest.OK(t, os.WriteFile(tempdir, []byte{}, 0o700))
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	sn, _ := saveSnapshot(t, repo, snapshot, noopGetGenericAttributes)
 	res := NewRestorer(repo, sn, Options{})
@@ -1524,7 +1543,7 @@ func TestRestorerLongPath(t *testing.T) {
 	tmp := t.TempDir()
 
 	longPath := tmp
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		longPath = filepath.Join(longPath, "aaaaaaaaaaaaaaaaaaaa")
 	}
 
@@ -1537,7 +1556,7 @@ func TestRestorerLongPath(t *testing.T) {
 
 	repo := repository.TestRepository(t)
 
-	local := &fs.Local{}
+	local := fs.NewLocal()
 	sc := archiver.NewScanner(local)
 	rtest.OK(t, sc.Scan(context.TODO(), []string{tmp}))
 	arch := archiver.New(repo, local, archiver.Options{})
@@ -1545,11 +1564,133 @@ func TestRestorerLongPath(t *testing.T) {
 	rtest.OK(t, err)
 
 	res := NewRestorer(repo, sn, Options{})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	countRestoredFiles, err := res.RestoreTo(ctx, tmp)
 	rtest.OK(t, err)
-	_, err = res.VerifyFiles(ctx, tmp, countRestoredFiles, nil)
+	_, err = res.VerifyFiles(ctx, tmp, countRestoredFiles, restic.NoopCounter)
 	rtest.OK(t, err)
+}
+
+// saveUnorderedTree saves nodes in the given order without enforcing the
+// name ordering that TreeJSONBuilder requires. This simulates trees written
+// by clients that bypass restic's ordering checks.
+func saveUnorderedTree(t testing.TB, saver restic.BlobSaver, nodes []*data.Node) restic.ID {
+	t.Helper()
+	ctx := context.Background()
+
+	buf, err := json.Marshal(struct {
+		Nodes []*data.Node `json:"nodes"`
+	}{Nodes: nodes})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	id, _, _, err := saver.SaveBlob(ctx, restic.TreeBlob, buf, restic.ID{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func saveSnapshotWithTree(t testing.TB, repo restic.Repository, treeID restic.ID) *data.Snapshot {
+	t.Helper()
+	ctx := context.Background()
+
+	sn, err := data.NewSnapshot([]string{"test"}, nil, "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sn.Tree = &treeID
+	_, err = data.SaveSnapshot(ctx, repo, sn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sn
+}
+
+// TestRestoreDuplicateNodeNames covers https://github.com/restic/restic/issues/22180:
+// a tree containing a symlink `a` followed by a directory `a` must not let
+// restore write through the symlink to files outside the target.
+func TestRestoreDuplicateNodeNames(t *testing.T) {
+	repo := repository.TestRepository(t)
+	ctx := t.Context()
+
+	uid, gid := uint32(os.Getuid()), uint32(os.Getgid())
+	var treeID restic.ID
+	rtest.OK(t, repo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+		contentID := saveFile(t, uploader, "file")
+		treeID = saveUnorderedTree(t, uploader, []*data.Node{
+			{
+				Type: data.NodeTypeFile, Name: "a", Mode: 0644,
+				UID: uid, GID: gid, Links: 1,
+				Size: 4, Content: restic.IDs{contentID},
+			},
+			{
+				Type: data.NodeTypeSymlink, Name: "a", Mode: os.ModeSymlink | 0777,
+				UID: uid, GID: gid, Links: 1, LinkTarget: "some-symlink-target",
+			},
+		})
+		return nil
+	}))
+
+	sn := saveSnapshotWithTree(t, repo, treeID)
+	target := filepath.Join(rtest.TempDir(t), "target")
+
+	res := NewRestorer(repo, sn, Options{})
+	_, err := res.RestoreTo(ctx, target)
+	if !errors.Is(err, data.ErrTreeNotOrdered) {
+		t.Fatalf("RestoreTo returned error %v, want an error wrapping ErrTreeNotOrdered", err)
+	}
+
+	// Ensure that restore filtering does not cause file overwrites
+	target = filepath.Join(rtest.TempDir(t), "target")
+	res = NewRestorer(repo, sn, Options{})
+	res.Error = func(location string, err error) error { return nil }
+	_, err = res.RestoreTo(ctx, target)
+	rtest.OK(t, err)
+
+	// Ensure file was not replaced by a symlink
+	path := filepath.Join(target, "a")
+	fi, err := os.Lstat(path)
+	rtest.OK(t, err)
+	rtest.Assert(t, fi.Mode()&os.ModeSymlink == 0, "file was replaced by a symlink")
+	content, err := os.ReadFile(path)
+	rtest.OK(t, err)
+	rtest.Assert(t, string(content) == "file", "file contains %q, want %q", content, "file")
+}
+
+// TestRestoreUnorderedNodeNames checks that trees whose names are not in
+// strictly increasing order are rejected even without duplicate names.
+func TestRestoreUnorderedNodeNames(t *testing.T) {
+	repo := repository.TestRepository(t)
+	ctx := t.Context()
+
+	uid, gid := uint32(os.Getuid()), uint32(os.Getgid())
+	var treeID restic.ID
+	rtest.OK(t, repo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+		contentID := saveFile(t, uploader, "data")
+		treeID = saveUnorderedTree(t, uploader, []*data.Node{
+			{
+				Type: data.NodeTypeFile, Name: "b", Mode: 0644,
+				UID: uid, GID: gid, Inode: 100, Links: 1,
+				Size: 4, Content: restic.IDs{contentID},
+			},
+			{
+				Type: data.NodeTypeFile, Name: "a", Mode: 0644,
+				UID: uid, GID: gid, Inode: 101, Links: 1,
+				Size: 4, Content: restic.IDs{contentID},
+			},
+		})
+		return nil
+	}))
+
+	sn := saveSnapshotWithTree(t, repo, treeID)
+	target := filepath.Join(rtest.TempDir(t), "target")
+
+	res := NewRestorer(repo, sn, Options{})
+	_, err := res.RestoreTo(ctx, target)
+	if !errors.Is(err, data.ErrTreeNotOrdered) {
+		t.Fatalf("RestoreTo returned error %v, want an error wrapping ErrTreeNotOrdered", err)
+	}
 }

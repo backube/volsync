@@ -260,9 +260,9 @@ from the csv.spec when it's empty for us.
   * Make an entry in [CHANGELOG.md](CHANGELOG.md)
   * Make an entry in [Chart.yaml](helm/volsync/Chart.yaml)
 * [Restic](https://github.com/restic/restic/releases)
-  * Change the version number in
-    [mover-restic/Dockerfile](mover-restic/Dockerfile), and update GIT hash to
-    match
+  * Run
+    [`mover-restic/update-restic-to.sh`](mover-restic/update-restic-to.sh)
+    with the new tag
   * Make an entry in [CHANGELOG.md](CHANGELOG.md)
   * Make an entry in [Chart.yaml](helm/volsync/Chart.yaml)
 * [Syncthing](https://github.com/syncthing/syncthing/releases)

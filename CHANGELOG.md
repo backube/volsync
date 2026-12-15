@@ -15,6 +15,8 @@ and this project adheres to
 
 ### Changed
 
+- Rclone updated to v1.76.0
+- Restic updated to v0.20.0
 - The Syncthing mover no longer imports the syncthing Go library and
   communicates with the Syncthing daemon solely via its REST API. This
   removes ~25 transitive dependencies from the module graph and ensures
@@ -27,6 +29,9 @@ and this project adheres to
   event cannot leave the target PVC pending indefinitely
 - Helm chart ServiceMonitor sends the Prometheus service account token, so
   metrics scraping no longer fails with 401 Unauthorized
+- Mover Jobs are no longer replaced or treated as complete while their Pods
+  are still active or terminating, preventing overlapping mover runs and
+  locked restic repositories
 
 ## [0.17.0]
 
