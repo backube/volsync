@@ -219,7 +219,7 @@ done
 sleep 5  # Give time for the rsync connection to finish
 
 UNMUNGE_FAILED=0
-if [[ -d $TARGET ]] && ! test -b $BLOCK_TARGET; then
+if [[ -d $TARGET ]] && ! test -b $BLOCK_TARGET && [[ ${DISABLE_RSYNC_TLS_UNMUNGE:-0} != 1 ]]; then
     # Buffer find's NUL-delimited results so its exit status is checked and the
     # loop runs in this shell (not in a pipeline subshell). find -P does not
     # follow symlinked directories.

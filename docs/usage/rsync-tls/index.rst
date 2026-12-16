@@ -145,6 +145,24 @@ serviceType
    This field determines the :ref:`type of that Service <RsyncTLSServiceExplanation>`. Allowed values are ClusterIP
    or LoadBalancer. The default is ClusterIP.
 
+To leave filesystem symlinks in rsync's munged form on the destination, add
+``volsync.backube/disable-rsync-tls-unmunge`` to the ReplicationDestination's
+``metadata.annotations``. The annotation's presence is sufficient; its value
+is ignored. For example:
+
+.. code:: yaml
+
+   metadata:
+     annotations:
+       volsync.backube/disable-rsync-tls-unmunge: ""
+
+By default, VolSync unmunges destination symlinks after each
+rsync-tls filesystem transfer. With the annotation present, the destination
+skips this step, so symlink targets on the destination remain prefixed with
+``/rsyncd-munged/`` and cannot be followed as their original targets. Rsync's
+daemon-side symlink munging remains enabled. Block-volume replication is
+unaffected.
+
 Source configuration
 ====================
 

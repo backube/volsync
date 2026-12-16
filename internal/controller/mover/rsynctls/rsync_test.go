@@ -2125,6 +2125,51 @@ var _ = Describe("Rsync as a destination", func() {
 					Expect(job.Spec.Template.Spec.Containers[0].Command).To(Equal(
 						[]string{"/bin/bash", "-c", "/mover-rsync-tls/server.sh"}))
 				})
+				It("does not disable unmunge by default", func() {
+					j, e := mover.ensureJob(ctx, dPVC, sa, testKey)
+					Expect(e).NotTo(HaveOccurred())
+					Expect(j).To(BeNil())
+					job = &batchv1.Job{}
+					Expect(k8sClient.Get(ctx, types.NamespacedName{Name: jobName, Namespace: ns.Name}, job)).To(Succeed())
+					Expect(job.Spec.Template.Spec.Containers[0].Env).NotTo(
+						ContainElement(HaveField("Name", "DISABLE_RSYNC_TLS_UNMUNGE")))
+				})
+
+				When("the destination has the disable-unmunge annotation", func() {
+					BeforeEach(func() {
+						rd.Annotations = map[string]string{volsyncv1alpha1.DisableRsyncTLSUnmungeAnnotation: ""}
+					})
+					It("sets the environment variable even for an empty annotation value", func() {
+						j, e := mover.ensureJob(ctx, dPVC, sa, testKey)
+						Expect(e).NotTo(HaveOccurred())
+						Expect(j).To(BeNil())
+						job = &batchv1.Job{}
+						Expect(k8sClient.Get(ctx, types.NamespacedName{Name: jobName, Namespace: ns.Name}, job)).To(Succeed())
+						Expect(job.Spec.Template.Spec.Containers[0].Env).To(
+							ContainElement(corev1.EnvVar{Name: "DISABLE_RSYNC_TLS_UNMUNGE", Value: "1"}))
+					})
+					It("sets the environment variable even when the annotation value is false", func() {
+						rd.Annotations[volsyncv1alpha1.DisableRsyncTLSUnmungeAnnotation] = "false"
+						j, e := mover.ensureJob(ctx, dPVC, sa, testKey)
+						Expect(e).NotTo(HaveOccurred())
+						Expect(j).To(BeNil())
+						job = &batchv1.Job{}
+						Expect(k8sClient.Get(ctx, types.NamespacedName{Name: jobName, Namespace: ns.Name}, job)).To(Succeed())
+						Expect(job.Spec.Template.Spec.Containers[0].Env).To(
+							ContainElement(corev1.EnvVar{Name: "DISABLE_RSYNC_TLS_UNMUNGE", Value: "1"}))
+					})
+					It("does not set the variable for a block-volume destination", func() {
+						blockMode := corev1.PersistentVolumeBlock
+						dPVC.Spec.VolumeMode = &blockMode
+						j, e := mover.ensureJob(ctx, dPVC, sa, testKey)
+						Expect(e).NotTo(HaveOccurred())
+						Expect(j).To(BeNil())
+						job = &batchv1.Job{}
+						Expect(k8sClient.Get(ctx, types.NamespacedName{Name: jobName, Namespace: ns.Name}, job)).To(Succeed())
+						Expect(job.Spec.Template.Spec.Containers[0].Env).NotTo(
+							ContainElement(HaveField("Name", "DISABLE_RSYNC_TLS_UNMUNGE")))
+					})
+				})
 			})
 		})
 
