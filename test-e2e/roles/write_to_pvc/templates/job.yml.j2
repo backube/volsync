@@ -34,7 +34,11 @@ spec:
 {% if symlinks is defined %}
 {% for symlink in symlinks %}
               mkdir -p "$(dirname '/mnt/{{ symlink.path }}')"
+{% if replace_symlinks | default(false) %}
+              ln -sfn '{{ symlink.target }}' '/mnt/{{ symlink.path }}'
+{% else %}
               ln -s '{{ symlink.target }}' '/mnt/{{ symlink.path }}'
+{% endif %}
               stat '/mnt/{{ symlink.path }}'
 {% endfor %}
 {% endif %}

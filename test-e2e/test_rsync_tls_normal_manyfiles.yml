@@ -189,7 +189,7 @@
           spec:
             sourcePVC: data-source
             trigger:
-              schedule: "0 0 1 1 *"
+              manual: firstsync
             rsyncTLS:
               keySecret: "{{ res.resources[0].status.rsyncTLS.keySecret }}"
               address: "{{ res.resources[0].status.rsyncTLS.address }}"
@@ -209,7 +209,7 @@
           spec:
             sourcePVC: data-source
             trigger:
-              schedule: "0 0 1 1 *"
+              manual: firstsync
             rsyncTLS:
               keySecret: "{{ res.resources[0].status.rsyncTLS.keySecret }}"
               address: "{{ res.resources[0].status.rsyncTLS.address }}"
@@ -309,6 +309,153 @@
         timeout: 900
         # Skip comparing uids/gids on symlinks for older k8s versions - old host-path driver (<1.17.1) had an issue with
         # restoring symlinks in a snapshot, which meant symlinks were created with uid/gid of 0
+        skip_symlink_ownership_check: "{{ cluster_info.kubernetes_minor_version < 24 }}"
+
+    # Each sync starts a new destination receiver. Wait until the old pod is no
+    # longer a Service endpoint before triggering another source sync.
+    - name: Wait for the destination receiver to be ready
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Pod
+        namespace: "{{ namespace }}"
+        label_selectors:
+          - app.kubernetes.io/component=rsync-tls-mover
+          - app.kubernetes.io/name=dst-test
+      register: receiver_pods
+      until: >
+        receiver_pods.resources | length == 1 and
+        receiver_pods.resources[0].status.phase is defined and
+        receiver_pods.resources[0].status.phase == "Running" and
+        receiver_pods.resources[0].status.conditions is defined and
+        receiver_pods.resources[0].status.conditions | length > 0 and
+        receiver_pods.resources[0].status.conditions | selectattr('type', '==', 'Ready')
+          | map(attribute='status') | list | first | default('') == 'True'
+      delay: 1
+      retries: 300
+
+    # Keep the existing nested and whitespace-containing symlinks unchanged,
+    # modify one nested symlink, and add another nested symlink before the next
+    # sync. This exercises recursive unmunge on both old and newly munged links.
+    - name: Update source data and symlinks for the second sync
+      include_role:
+        name: write_to_pvc
+      vars:
+        data: 'updated-data'
+        path: '/mysymlinktargetfile.txt'
+        pvc_name: 'data-source'
+        replace_symlinks: true
+        symlinks:
+          - path: '/subdir/symlink-absolute-parent/another-symlink'
+            target: '/tmp/testing/updated target with spaces'
+          - path: '/subdir/new symlink with spaces'
+            target: '/tmp/testing/new target with spaces'
+
+    - name: Get destination state before second sync
+      kubernetes.core.k8s_info:
+        api_version: volsync.backube/v1alpha1
+        kind: ReplicationDestination
+        name: test
+        namespace: "{{ namespace }}"
+      register: rd_before_second_sync
+
+    - name: Save pre-second-sync snapshot
+      ansible.builtin.set_fact:
+        pre_second_sync_snap: "{{ rd_before_second_sync.resources[0].status.latestImage.name }}"
+
+    - name: Trigger second sync from source volume
+      kubernetes.core.k8s:
+        state: patched
+        definition:
+          apiVersion: volsync.backube/v1alpha1
+          kind: ReplicationSource
+          metadata:
+            name: source
+            namespace: "{{ namespace }}"
+          spec:
+            trigger:
+              manual: secondsync
+
+    - name: Wait for second source sync to complete
+      kubernetes.core.k8s_info:
+        api_version: volsync.backube/v1alpha1
+        kind: ReplicationSource
+        name: source
+        namespace: "{{ namespace }}"
+      register: second_source_sync
+      until: >
+        second_source_sync.resources | length > 0 and
+        second_source_sync.resources[0].status.lastManualSync is defined and
+        second_source_sync.resources[0].status.lastManualSync == "secondsync" and
+        second_source_sync.resources[0].status.latestMoverStatus is defined and
+        second_source_sync.resources[0].status.latestMoverStatus.result == "Successful"
+      delay: 1
+      retries: 900
+
+    - name: Wait for destination to complete second sync
+      kubernetes.core.k8s_info:
+        api_version: volsync.backube/v1alpha1
+        kind: ReplicationDestination
+        name: test
+        namespace: "{{ namespace }}"
+      register: second_destination_sync
+      until: >
+        second_destination_sync.resources | length > 0 and
+        second_destination_sync.resources[0].status.latestImage is defined and
+        second_destination_sync.resources[0].status.latestImage.name != pre_second_sync_snap and
+        second_destination_sync.resources[0].status.latestMoverStatus is defined and
+        second_destination_sync.resources[0].status.latestMoverStatus.result == "Successful"
+      delay: 1
+      retries: 900
+
+    - name: Convert second latestImage to PVC using VolumePopulator
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: data-dest-second
+            namespace: "{{ namespace }}"
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            dataSourceRef:
+              kind: ReplicationDestination
+              apiGroup: volsync.backube
+              name: test
+            resources:
+              requests:
+                storage: 1Gi
+      when: cluster_info.volumepopulator_supported
+
+    - name: Convert second latestImage to PVC
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: data-dest-second
+            namespace: "{{ namespace }}"
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            dataSource:
+              kind: VolumeSnapshot
+              apiGroup: snapshot.storage.k8s.io
+              name: "{{ second_destination_sync.resources[0].status.latestImage.name }}"
+            resources:
+              requests:
+                storage: 1Gi
+      when: not cluster_info.volumepopulator_supported
+
+    - name: Verify contents of second PVC
+      include_role:
+        name: compare_pvc_data
+      vars:
+        pvc1_name: data-source
+        pvc2_name: data-dest-second
+        timeout: 900
         skip_symlink_ownership_check: "{{ cluster_info.kubernetes_minor_version < 24 }}"
 
     - name: Verify ReplicationDestination synchronization status
