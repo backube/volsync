@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Rclone updated to v1.76.1
+
+## [0.16.1]
+
 ### Fixed
 
 - Restic optional env vars - only set in job if key exists in secret
