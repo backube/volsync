@@ -28,7 +28,7 @@ annotations: # https://artifacthub.io/docs/topics/annotations/helm/
       description: Restic `RESTIC_FEATURES` in the repository secret is passed to
                    the mover, to set restic feature flags
     - kind: changed
-      description: Rclone updated to v1.76.0
+      description: Rclone updated to v1.76.1
     - kind: changed
       description: Restic updated to v0.20.0
     - kind: changed

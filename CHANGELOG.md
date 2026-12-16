@@ -15,7 +15,7 @@ and this project adheres to
 
 ### Changed
 
-- Rclone updated to v1.76.0
+- Rclone updated to v1.76.1
 - Restic updated to v0.20.0
 - The Syncthing mover no longer imports the syncthing Go library and
   communicates with the Syncthing daemon solely via its REST API. This
