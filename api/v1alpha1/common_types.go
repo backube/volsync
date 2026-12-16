@@ -60,6 +60,9 @@ const (
 
 	// Annotation on ReplicationSource or ReplicationDestination to enable running the mover job in debug mode
 	EnableDebugMoverAnnotation = "volsync.backube/enable-debug-mover"
+
+	// Annotation on a ReplicationDestination to skip rsync-tls destination symlink unmunging
+	DisableRsyncTLSUnmungeAnnotation = "volsync.backube/disable-rsync-tls-unmunge"
 )
 
 const (
