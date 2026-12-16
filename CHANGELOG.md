@@ -8,6 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- Rclone updated to v1.76.1
+
+## [0.17.0]
+
 ### Added
 
 - Chart now allows to set `priorityClassName` for the operator pod
