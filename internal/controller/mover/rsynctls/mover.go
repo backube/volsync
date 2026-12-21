@@ -418,6 +418,11 @@ func (m *Mover) ensureJob(ctx context.Context, dataPVC *corev1.PersistentVolumeC
 
 			// Set read-only for volume in repl source job spec if the PVC only supports read-only
 			readOnlyVolume = utils.PvcIsReadOnly(dataPVC)
+		} else if !blockVolume {
+			if _, unmungeDisabled :=
+				m.owner.GetAnnotations()[volsyncv1alpha1.DisableRsyncTLSUnmungeAnnotation]; unmungeDisabled {
+				containerEnv = append(containerEnv, corev1.EnvVar{Name: "DISABLE_RSYNC_TLS_UNMUNGE", Value: "1"})
+			}
 		}
 		podSpec := &job.Spec.Template.Spec
 		podSpec.Containers = []corev1.Container{{

@@ -4,7 +4,6 @@ set -e -o pipefail
 
 RSYNC_PID_FILE=/tmp/rsyncd.pid
 CONTROL_FILE=/tmp/control/complete
-CONTROL_FILE_SYMLINK_MUNGING_FILE=/tmp/control/symlink-munging-file
 RSYNCD_CONF=/tmp/rsyncd.conf
 STUNNEL_CONF=/tmp/stunnel.conf
 STUNNEL_PID_FILE=/tmp/stunnel.pid
@@ -207,7 +206,6 @@ STUNNEL_CONF
     TAIL_PID="$!"
 
     rm -f "$CONTROL_FILE"
-    rm -f "$CONTROL_FILE_SYMLINK_MUNGING_FILE"
 fi
 
 if test -b $BLOCK_TARGET; then
@@ -261,27 +259,53 @@ done
 
 sleep 5  # Give time for the rsync connection to finish
 
-# Before shutting down, read the symlink munging file if it exists, and process
-if [[ -s $CONTROL_FILE_SYMLINK_MUNGING_FILE ]]; then
-    echo "Symlink munging file found, processing..."
-    #while read -r symlink; do
-    while IFS= read -r symlink; do
-        symlinkfullpath="${TARGET}/${symlink}"
-        echo "Processing symlink: ${symlinkfullpath}"
+UNMUNGE_FAILED=0
+if [[ -d $TARGET ]] && ! test -b $BLOCK_TARGET && [[ ${DISABLE_RSYNC_TLS_UNMUNGE:-0} != 1 ]]; then
+    # Buffer find's NUL-delimited results so its exit status is checked and the
+    # loop runs in this shell (not in a pipeline subshell). find -P does not
+    # follow symlinked directories.
+    SYMLINK_LIST=$(mktemp)
+    SYMLINK_TARGET_FILE=$(mktemp)
+    if ! find -P "$TARGET" -type d -name lost+found -prune -o -type l -print0 > "$SYMLINK_LIST"; then
+        echo "ERROR: Failed to enumerate destination symlinks under $TARGET" >&2
+        UNMUNGE_FAILED=1
+    else
+        while IFS= read -r -d '' symlink; do
+            if ! readlink -z -- "$symlink" > "$SYMLINK_TARGET_FILE" ||
+                ! IFS= read -r -d '' symlink_target < "$SYMLINK_TARGET_FILE"; then
+                echo "ERROR: Failed to read destination symlink: $symlink" >&2
+                UNMUNGE_FAILED=1
+                continue
+            fi
 
-        symlink_uid_gid=""
-        if [[ $PRIVILEGED_MOVER -ne 0 ]]; then
-            # If privileged mover, save uid/gid of the symlink for later
-            symlink_uid_gid=$(stat -c '%u:%g' "${symlinkfullpath}")
-        fi
+            # The daemon-munged marker is a leading target prefix. Leave
+            # already-unmunged links (including their ownership) untouched.
+            if [[ $symlink_target != /rsyncd-munged/* ]]; then
+                continue
+            fi
 
-        munge-symlinks --unmunge "${symlinkfullpath}"
+            symlink_uid_gid=""
+            if [[ $PRIVILEGED_MOVER -ne 0 ]] &&
+                ! symlink_uid_gid=$(stat -c '%u:%g' -- "$symlink"); then
+                echo "ERROR: Failed to read ownership of destination symlink: $symlink" >&2
+                UNMUNGE_FAILED=1
+                continue
+            fi
 
-        if [[ $PRIVILEGED_MOVER -ne 0 && -n "${symlink_uid_gid}" ]]; then
-            # If privileged mover, restore uid/gid of the symlink after unmunging
-            chown -h "${symlink_uid_gid}" "${symlinkfullpath}"
-        fi
-    done < "$CONTROL_FILE_SYMLINK_MUNGING_FILE"
+            if ! munge-symlinks --unmunge "$symlink" > /dev/null; then
+                echo "ERROR: munge-symlinks failed for destination symlink: $symlink" >&2
+                UNMUNGE_FAILED=1
+                continue
+            fi
+
+            if [[ $PRIVILEGED_MOVER -ne 0 ]] &&
+                ! chown -h "$symlink_uid_gid" -- "$symlink"; then
+                echo "ERROR: Failed to restore ownership of symlink: $symlink" >&2
+                UNMUNGE_FAILED=1
+            fi
+        done < "$SYMLINK_LIST"
+    fi
+    rm -f "$SYMLINK_LIST" "$SYMLINK_TARGET_FILE"
 fi
 
 ##############################
@@ -299,4 +323,10 @@ if test -b $BLOCK_TARGET; then
 else
     sync -f $TARGET
 fi
+
+if [[ $UNMUNGE_FAILED -ne 0 ]]; then
+    echo "ERROR: Failed to unmunge one or more destination symlinks." >&2
+    exit 1
+fi
+
 echo "Sync complete, exiting."
