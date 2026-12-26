@@ -97,7 +97,7 @@ func (r *ReplicationSourceReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	logger := r.Log.WithValues("replicationsource", req.NamespacedName)
 	inst := &volsyncv1alpha1.ReplicationSource{}
 	if err := r.Get(ctx, req.NamespacedName, inst); err != nil {
-		if kerrors.IsNotFound(err) {
+		if !kerrors.IsNotFound(err) {
 			logger.Error(err, "Failed to get Source")
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
