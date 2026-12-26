@@ -128,6 +128,9 @@ var _ mover.Mover = &Mover{}
 // Name Returns the name of the mover.
 func (m *Mover) Name() string { return syncthingMoverName }
 
+// PVCName Returns the name of the PVC being synchronized
+func (m *Mover) PVCName() string { return *m.dataPVCName }
+
 // Synchronize Runs through a synchronization cycle between
 // the VolSync operator and the Syncthing data mover.
 //

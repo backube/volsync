@@ -44,10 +44,20 @@ role
 method
    This indicates the synchronization method being used. Currently, "rsync" or
    "rclone".
+pvc_name
+   This is the name of the PersistentVolumeClaim being replicated. For a
+   ReplicationSource, this is the ``sourcePVC``. For a ReplicationDestination,
+   this is the ``destinationPVC`` if one was specified, otherwise it is the name
+   of the PVC that VolSync provisions.
+
+The metrics for an object are removed when the object is deleted, and they are
+reset if the object is changed to use a different PVC.
 
 As an example, the below raw data comes from a single rsync-based relationship
-that is replicating data using the ReplicationSource ``dsrc`` in the ``srcns``
-namespace to the ReplicationDestination ``dest`` in the ``dstns`` namespace.
+that is replicating the PVC ``data`` using the ReplicationSource ``dsrc`` in the
+``srcns`` namespace to the ReplicationDestination ``dest`` in the ``dstns``
+namespace. The destination does not specify a ``destinationPVC``, so VolSync
+provisions ``volsync-dest-dst``.
 
 .. code-block:: none
    :caption: Example raw metrics data
@@ -56,24 +66,24 @@ namespace to the ReplicationDestination ``dest`` in the ``dstns`` namespace.
 
     # HELP volsync_missed_intervals_total The number of times a synchronization failed to complete before the next scheduled start
     # TYPE volsync_missed_intervals_total counter
-    volsync_missed_intervals_total{method="rsync",obj_name="dest",obj_namespace="dstns",role="destination"} 0
-    volsync_missed_intervals_total{method="rsync",obj_name="dsrc",obj_namespace="srcns",role="source"} 0
+    volsync_missed_intervals_total{method="rsync",obj_name="dest",obj_namespace="dstns",pvc_name="volsync-dest-dst",role="destination"} 0
+    volsync_missed_intervals_total{method="rsync",obj_name="dsrc",obj_namespace="srcns",pvc_name="data",role="source"} 0
     # HELP volsync_sync_duration_seconds Duration of the synchronization interval in seconds
     # TYPE volsync_sync_duration_seconds summary
-    volsync_sync_duration_seconds{method="rsync",obj_name="dest",obj_namespace="dstns",role="destination",quantile="0.5"} 179.725047058
-    volsync_sync_duration_seconds{method="rsync",obj_name="dest",obj_namespace="dstns",role="destination",quantile="0.9"} 544.86628289
-    volsync_sync_duration_seconds{method="rsync",obj_name="dest",obj_namespace="dstns",role="destination",quantile="0.99"} 544.86628289
-    volsync_sync_duration_seconds_sum{method="rsync",obj_name="dest",obj_namespace="dstns",role="destination"} 828.711667153
-    volsync_sync_duration_seconds_count{method="rsync",obj_name="dest",obj_namespace="dstns",role="destination"} 3
-    volsync_sync_duration_seconds{method="rsync",obj_name="dsrc",obj_namespace="srcns",role="source",quantile="0.5"} 11.547060835
-    volsync_sync_duration_seconds{method="rsync",obj_name="dsrc",obj_namespace="srcns",role="source",quantile="0.9"} 12.013468222
-    volsync_sync_duration_seconds{method="rsync",obj_name="dsrc",obj_namespace="srcns",role="source",quantile="0.99"} 12.013468222
-    volsync_sync_duration_seconds_sum{method="rsync",obj_name="dsrc",obj_namespace="srcns",role="source"} 33.317039014
-    volsync_sync_duration_seconds_count{method="rsync",obj_name="dsrc",obj_namespace="srcns",role="source"} 3
+    volsync_sync_duration_seconds{method="rsync",obj_name="dest",obj_namespace="dstns",pvc_name="volsync-dest-dst",role="destination",quantile="0.5"} 179.725047058
+    volsync_sync_duration_seconds{method="rsync",obj_name="dest",obj_namespace="dstns",pvc_name="volsync-dest-dst",role="destination",quantile="0.9"} 544.86628289
+    volsync_sync_duration_seconds{method="rsync",obj_name="dest",obj_namespace="dstns",pvc_name="volsync-dest-dst",role="destination",quantile="0.99"} 544.86628289
+    volsync_sync_duration_seconds_sum{method="rsync",obj_name="dest",obj_namespace="dstns",pvc_name="volsync-dest-dst",role="destination"} 828.711667153
+    volsync_sync_duration_seconds_count{method="rsync",obj_name="dest",obj_namespace="dstns",pvc_name="volsync-dest-dst",role="destination"} 3
+    volsync_sync_duration_seconds{method="rsync",obj_name="dsrc",obj_namespace="srcns",pvc_name="data",role="source",quantile="0.5"} 11.547060835
+    volsync_sync_duration_seconds{method="rsync",obj_name="dsrc",obj_namespace="srcns",pvc_name="data",role="source",quantile="0.9"} 12.013468222
+    volsync_sync_duration_seconds{method="rsync",obj_name="dsrc",obj_namespace="srcns",pvc_name="data",role="source",quantile="0.99"} 12.013468222
+    volsync_sync_duration_seconds_sum{method="rsync",obj_name="dsrc",obj_namespace="srcns",pvc_name="data",role="source"} 33.317039014
+    volsync_sync_duration_seconds_count{method="rsync",obj_name="dsrc",obj_namespace="srcns",pvc_name="data",role="source"} 3
     # HELP volsync_volume_out_of_sync Set to 1 if the volume is not properly synchronized
     # TYPE volsync_volume_out_of_sync gauge
-    volsync_volume_out_of_sync{method="rsync",obj_name="dest",obj_namespace="dstns",role="destination"} 0
-    volsync_volume_out_of_sync{method="rsync",obj_name="dsrc",obj_namespace="srcns",role="source"} 0
+    volsync_volume_out_of_sync{method="rsync",obj_name="dest",obj_namespace="dstns",pvc_name="volsync-dest-dst",role="destination"} 0
+    volsync_volume_out_of_sync{method="rsync",obj_name="dsrc",obj_namespace="srcns",pvc_name="data",role="source"} 0
 
 
 Obtaining metrics

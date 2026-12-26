@@ -2204,3 +2204,21 @@ func validateEnvVar(env []corev1.EnvVar, envVarName, envVarExpectedValue string)
 	}
 	Expect(found).To(BeTrue())
 }
+
+var _ = Describe("Rclone PVCName", func() {
+	pvcName := "mypvc"
+	owner := &volsyncv1alpha1.ReplicationDestination{ObjectMeta: metav1.ObjectMeta{Name: "cr"}}
+
+	It("is the source PVC for a source", func() {
+		m := &Mover{owner: owner, isSource: true, mainPVCName: &pvcName}
+		Expect(m.PVCName()).To(Equal(pvcName))
+	})
+	It("is the provided PVC for a destination with destinationPVC", func() {
+		m := &Mover{owner: owner, mainPVCName: &pvcName}
+		Expect(m.PVCName()).To(Equal(pvcName))
+	})
+	It("is the provisioned PVC for a destination without destinationPVC", func() {
+		m := &Mover{owner: owner}
+		Expect(m.PVCName()).To(Equal("volsync-cr-dest"))
+	})
+})

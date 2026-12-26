@@ -34,6 +34,10 @@ type Mover interface {
 	// The name of this data mover
 	Name() string
 
+	// PVCName returns the name of the PVC being replicated: the source PVC, or
+	// the (user-provided or VolSync-provisioned) destination PVC.
+	PVCName() string
+
 	// Synchronize begins or continues a synchronization attempt. Attempts will
 	// continue at least until the Result indicates that the synchronization is
 	// complete. Must be idempotent.

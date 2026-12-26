@@ -87,6 +87,8 @@ func (r *ReplicationDestinationReconciler) Reconcile(ctx context.Context, req ct
 	if err := r.Get(ctx, req.NamespacedName, inst); err != nil {
 		if !kerrors.IsNotFound(err) {
 			logger.Error(err, "Failed to get Destination")
+		} else {
+			deleteVolSyncMetrics(req.Name, req.Namespace, "destination")
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -175,10 +177,11 @@ func newRDMachine(rd *volsyncv1alpha1.ReplicationDestination, c client.Client,
 	}
 
 	metrics := newVolSyncMetrics(prometheus.Labels{
-		"obj_name":      rd.Name,          //nolint:goconst
-		"obj_namespace": rd.Namespace,     //nolint:goconst
-		"role":          "destination",    //nolint:goconst
-		"method":        dataMover.Name(), //nolint:goconst
+		"obj_name":      rd.Name,             //nolint:goconst
+		"obj_namespace": rd.Namespace,        //nolint:goconst
+		"role":          "destination",       //nolint:goconst
+		"method":        dataMover.Name(),    //nolint:goconst
+		"pvc_name":      dataMover.PVCName(), //nolint:goconst
 	})
 
 	return &rdMachine{
