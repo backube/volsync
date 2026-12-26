@@ -99,6 +99,8 @@ func (r *ReplicationSourceReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	if err := r.Get(ctx, req.NamespacedName, inst); err != nil {
 		if !kerrors.IsNotFound(err) {
 			logger.Error(err, "Failed to get Source")
+		} else {
+			deleteVolSyncMetrics(req.Name, req.Namespace, "source")
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -264,10 +266,11 @@ func newRSMachine(rs *volsyncv1alpha1.ReplicationSource, c client.Client,
 	}
 
 	metrics := newVolSyncMetrics(prometheus.Labels{
-		"obj_name":      rs.Name,          //nolint:goconst
-		"obj_namespace": rs.Namespace,     //nolint:goconst
-		"role":          "source",         //nolint:goconst
-		"method":        dataMover.Name(), //nolint:goconst
+		"obj_name":      rs.Name,             //nolint:goconst
+		"obj_namespace": rs.Namespace,        //nolint:goconst
+		"role":          "source",            //nolint:goconst
+		"method":        dataMover.Name(),    //nolint:goconst
+		"pvc_name":      dataMover.PVCName(), //nolint:goconst
 	})
 
 	return &rsMachine{

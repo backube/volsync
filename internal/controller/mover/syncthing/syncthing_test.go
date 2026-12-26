@@ -1779,3 +1779,11 @@ var _ = Describe("Syncthing utils", func() {
 		})
 	})
 })
+
+var _ = Describe("Syncthing PVCName", func() {
+	It("is the source PVC", func() {
+		pvcName := "mypvc"
+		m := &Mover{dataPVCName: &pvcName}
+		Expect(m.PVCName()).To(Equal(pvcName))
+	})
+})

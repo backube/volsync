@@ -18,6 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 package controller
 
 import (
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -41,6 +42,7 @@ var (
 		"obj_namespace", //nolint:goconst // Namespace containing the CR
 		"role",          //nolint:goconst // Direction: "source" or "destination"
 		"method",        //nolint:goconst // Synchronization method (rsync, rclone, etc.)
+		"pvc_name",      //nolint:goconst // Name of the PVC being replicated
 	}
 
 	missedIntervals = prometheus.NewCounterVec(
@@ -69,14 +71,47 @@ var (
 		},
 		metricLabels,
 	)
+
+	// metricPVCNames holds the PVC name last reported for each CR (metricKey ->
+	// string) so that stale series can be removed if a CR changes PVCs
+	metricPVCNames sync.Map
 )
 
+// metricKey identifies the CR that a set of metrics belongs to
+type metricKey struct {
+	name, namespace, role string
+}
+
 func newVolSyncMetrics(labels prometheus.Labels) volsyncMetrics {
+	key := metricKey{name: labels["obj_name"], namespace: labels["obj_namespace"], role: labels["role"]}
+	pvcName := labels["pvc_name"]
+	if previous, found := metricPVCNames.Swap(key, pvcName); found && previous != pvcName {
+		deleteMetricSeries(key)
+	}
+
 	return volsyncMetrics{
 		MissedIntervals: missedIntervals.With(labels),
 		OutOfSync:       outOfSync.With(labels),
 		SyncDurations:   syncDurations.With(labels),
 	}
+}
+
+// deleteVolSyncMetrics removes all metrics for a CR that no longer exists
+func deleteVolSyncMetrics(name, namespace, role string) {
+	key := metricKey{name: name, namespace: namespace, role: role}
+	metricPVCNames.Delete(key)
+	deleteMetricSeries(key)
+}
+
+func deleteMetricSeries(key metricKey) {
+	labels := prometheus.Labels{
+		"obj_name":      key.name,
+		"obj_namespace": key.namespace,
+		"role":          key.role,
+	}
+	missedIntervals.DeletePartialMatch(labels)
+	outOfSync.DeletePartialMatch(labels)
+	syncDurations.DeletePartialMatch(labels)
 }
 
 func init() {

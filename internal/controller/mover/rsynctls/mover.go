@@ -98,6 +98,14 @@ var cleanupTypes = []client.Object{
 
 func (m *Mover) Name() string { return rsyncTLSMoverName }
 
+func (m *Mover) PVCName() string {
+	if m.isSource {
+		return *m.mainPVCName
+	}
+	_, name := m.getDestinationPVCName()
+	return name
+}
+
 func (m *Mover) Synchronize(ctx context.Context) (mover.Result, error) {
 	var err error
 

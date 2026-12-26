@@ -12,6 +12,7 @@ and this project adheres to
 
 - Restic: `RESTIC_FEATURES` in the repository secret is passed to the mover,
   to set restic feature flags
+- Metrics now have a `pvc_name` label containing the name of the replicated PVC
 
 ### Changed
 
@@ -32,6 +33,8 @@ and this project adheres to
 - Mover Jobs are no longer replaced or treated as complete while their Pods
   are still active or terminating, preventing overlapping mover runs and
   locked restic repositories
+- Metrics are removed when their ReplicationSource or ReplicationDestination is
+  deleted
 
 ## [0.17.0]
 
