@@ -190,3 +190,18 @@ var _ = Describe("Relationships", func() {
 		})
 	})
 })
+
+var _ = Describe("Loading a relationship with an invalid ID", func() {
+	It("fails instead of panicking", func() {
+		dirname, err := os.MkdirTemp("", "relation")
+		Expect(err).NotTo(HaveOccurred())
+		defer os.RemoveAll(dirname)
+
+		Expect(os.WriteFile(path.Join(dirname, "bad"+yamlFileExtension),
+			[]byte("id: not-a-uuid\ntype: thetype\n"), 0600)).To(Succeed())
+
+		rel, err := loadRelationship(dirname, "bad", "thetype")
+		Expect(err).To(HaveOccurred())
+		Expect(rel).To(BeNil())
+	})
+})
