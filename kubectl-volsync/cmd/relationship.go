@@ -103,6 +103,9 @@ func loadRelationship(configDir string, name string, rType RelationshipType) (*R
 	if err := v.ReadInConfig(); err != nil {
 		return nil, fmt.Errorf("loading relationship: %w", err)
 	}
+	if _, err := uuid.Parse(v.GetString("id")); err != nil {
+		return nil, fmt.Errorf("loading relationship: invalid id: %w", err)
+	}
 	if rType != RelationshipType(v.GetString("type")) {
 		return nil, fmt.Errorf("relationship is not of the correct type")
 	}
